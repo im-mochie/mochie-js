@@ -1,0 +1,64 @@
+{
+  "all_negative_controls_killed": true,
+  "crate": "host_budgets",
+  "escapes": 0,
+  "hashes": {
+    "BUILD.bazel": "e3873a52c6746f46807ba6480bcf4293046e6fbc2960b7d5ea64ec1f894b878c",
+    "proofs/Lib.antt": "b510b8cf4edabe0bf22d3006b57470800382f56961590e5572493810c38efc7d",
+    "src/main.rt": "435270f2b5db0d3433d2edcf72826e77badd585aeb1b0f379533fbe08661ee68"
+  },
+  "model_binary_sha256": "6188409a59863c945ce32af44d4fcc2e2881846660f317c2ab11d55972eae6bd",
+  "negative_controls": [
+    {
+      "diagnostic": "error: `append_json_check` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "append_json_check",
+      "id": "nc01_skip_fallback_null_bytes",
+      "killed": true
+    },
+    {
+      "diagnostic": "error: `value_node_count` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "value_node_count",
+      "id": "nc02_skip_empty_container_node",
+      "killed": true
+    },
+    {
+      "diagnostic": "error: `value_node_count` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "value_node_count",
+      "id": "nc03_double_count_map_keys",
+      "killed": true
+    },
+    {
+      "diagnostic": "error: `value_node_count` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "value_node_count",
+      "id": "nc04_reexpand_shared_value",
+      "killed": true
+    },
+    {
+      "diagnostic": "error: `check_limit` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "check_limit",
+      "id": "nc05_zero_limit_rejects",
+      "killed": true
+    },
+    {
+      "diagnostic": "error: `cycle_step` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "cycle_step",
+      "id": "nc06_cycle_ignores_seen",
+      "killed": true
+    }
+  ],
+  "oracle_model_ok": true,
+  "oracle_selftest_ok": true,
+  "oracle_sha256": "4fb749f153c2eee9a3e3e1a071cc4a383718a360649dd51d5a45fc7b849271b4",
+  "postconditions": 22,
+  "schema": "mochie-js.host_budgets.v1.proof",
+  "status": "PROVED",
+  "target": "mochie-js/host_budgets",
+  "total_functions": 6,
+  "vectors_sha256": "ca4619cc27ae887da452230f606fe3549c7a434839a437ac00ecc7946f41a880"
+}

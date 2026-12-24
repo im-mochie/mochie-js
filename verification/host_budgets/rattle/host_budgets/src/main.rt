@@ -1,0 +1,185 @@
+// mochie-js Round-2 BUD1 (host_budgets): Output Byte & Node Budget Contract
+//
+// Models:
+//   - B01: AppendJSON / AppendJSONWith newly-added UTF-8 byte checks (fallback "null" = 4 bytes)
+//   - B02: Empty containers count as 1 node (so [[],[]] = 3 nodes across Go and JS)
+//   - B03: Consistent value-slot counting (keys charge bytes only, never nodes; {"a":"b"} = 2 nodes)
+//   - Shared & cyclic references count their slot as 1 node and terminate without re-expanding
+//   - Limit 0 means unlimited; positive limits are strictly monotonic across N-1, N, N+1
+//
+// Enumerations (u64):
+//   append outcome: 0=OK_WRITE, 1=ERR_OUTPUT_LIMIT, 2=ERR_LOSSY_STRICT
+//   value kind:     0=SCALAR, 1=EMPTY_CONTAINER, 2=MAP_OR_STRUCT, 3=ARRAY_OR_SLICE
+//   limit outcome:  0=ALLOW, 1=ERR_OUTPUT_LIMIT
+//   cycle action:   0=STOP_SEEN, 1=STOP_DEPTH, 2=RECURSE
+
+// 1. AppendJSON / AppendJSONWith output byte check on newly added bytes only.
+#[total]
+pub fn append_json_check(
+    max_bytes: u64,
+    emitted_ok: u64,
+    payload_bytes: u64,
+    strict: u64
+) -> u64
+    ensures { (strict ≡ 1) × (emitted_ok ≡ 0) → result ≡ 2 }
+    ensures { (strict ≡ 0) × (emitted_ok ≡ 0) × (max_bytes ≡ 0) → result ≡ 0 }
+    ensures { (strict ≡ 0) × (emitted_ok ≡ 0) × (0 < max_bytes) × (max_bytes < 4) → result ≡ 1 }
+    ensures { (strict ≡ 0) × (emitted_ok ≡ 0) × (4 ≤ max_bytes) → result ≡ 0 }
+    ensures { (emitted_ok ≡ 1) × (max_bytes ≡ 0) → result ≡ 0 }
+    ensures { (emitted_ok ≡ 1) × (0 < max_bytes) × (max_bytes < payload_bytes) → result ≡ 1 }
+    ensures { (emitted_ok ≡ 1) × (0 < max_bytes) × (payload_bytes ≤ max_bytes) → result ≡ 0 }
+{
+    if (strict == 1) & (emitted_ok == 0) {
+        2
+    } else if emitted_ok == 0 {
+        if (max_bytes > 0) & (max_bytes < 4) {
+            1
+        } else {
+            0
+        }
+    } else if (max_bytes > 0) & (payload_bytes > max_bytes) {
+        1
+    } else {
+        0
+    }
+}
+
+// 2. Uniform ToGo node count (root=1, each value slot=1, empty containers=1, keys=0, seen=1 no recurse).
+#[total]
+pub fn value_node_count(
+    kind: u64,
+    child_count: u64,
+    child_nodes: u64,
+    already_seen: u64
+) -> u64
+    requires { child_count < 1000000 }
+    requires { child_nodes < 1000000000 }
+    ensures { already_seen ≡ 1 → result ≡ 1 }
+    ensures { (already_seen ≡ 0) × (kind ≡ 0) → result ≡ 1 }
+    ensures { (already_seen ≡ 0) × (kind ≡ 1) → result ≡ 1 }
+    ensures { (already_seen ≡ 0) × (kind ≡ 2) → result ≡ 1 + child_nodes }
+    ensures { (already_seen ≡ 0) × (kind ≡ 3) → result ≡ 1 + child_nodes }
+    ensures { 1 ≤ result }
+{
+    if already_seen == 1 {
+        1
+    } else if (kind == 0) | (kind == 1) {
+        1
+    } else {
+        1 + child_nodes
+    }
+}
+
+// 3. Monotonic budget gate (0 = unlimited).
+#[total]
+pub fn check_limit(
+    max_limit: u64,
+    used: u64
+) -> u64
+    ensures { max_limit ≡ 0 → result ≡ 0 }
+    ensures { (0 < max_limit) × (used ≤ max_limit) → result ≡ 0 }
+    ensures { (0 < max_limit) × (max_limit < used) → result ≡ 1 }
+{
+    if (max_limit > 0) & (used > max_limit) {
+        1
+    } else {
+        0
+    }
+}
+
+// 4. Limit monotonicity witness: raising a passing positive limit still passes.
+#[total]
+pub fn monotonic_allow(
+    lo_limit: u64,
+    hi_limit: u64,
+    used: u64
+) -> u64
+    requires { 0 < lo_limit }
+    requires { lo_limit ≤ hi_limit }
+    ensures { (used ≤ lo_limit) → result ≡ 0 }
+    ensures { (hi_limit < used) → result ≡ 1 }
+{
+    check_limit(hi_limit, used)
+}
+
+// 5. Map entry byte estimate (keys add bytes only, never nodes).
+#[total]
+pub fn entry_bytes(
+    key_bytes: u64,
+    val_bytes: u64
+) -> u64
+    requires { key_bytes < 1000000000 }
+    requires { val_bytes < 1000000000 }
+    ensures { result ≡ key_bytes + val_bytes }
+{
+    key_bytes + val_bytes
+}
+
+// 6. Cycle / shared-reference traversal step (guarantees termination).
+#[total]
+pub fn cycle_step(
+    already_seen: u64,
+    remaining_depth: u64
+) -> u64
+    ensures { already_seen ≡ 1 → result ≡ 0 }
+    ensures { (already_seen ≡ 0) × (remaining_depth ≡ 0) → result ≡ 1 }
+    ensures { (already_seen ≡ 0) × (0 < remaining_depth) → result ≡ 2 }
+{
+    if already_seen == 1 {
+        0
+    } else if remaining_depth == 0 {
+        1
+    } else {
+        2
+    }
+}
+
+// Thin I/O shell invoking the verified functions above on stdin lines.
+//   1 idx max_bytes emitted_ok payload_bytes strict
+//   2 idx max_nodes kind child_count child_nodes already_seen
+//   3 idx already_seen remaining_depth
+//   4 idx key_bytes val_bytes
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let tag_opt = fields.next();
+        if tag_opt.is_none() { continue; }
+        let tag: u64 = tag_opt.unwrap().parse().unwrap();
+        let idx: u64 = fields.next().unwrap().parse().unwrap();
+        if tag == 1 {
+            let max_bytes: u64 = fields.next().unwrap().parse().unwrap();
+            let emitted_ok: u64 = fields.next().unwrap().parse().unwrap();
+            let payload_bytes: u64 = fields.next().unwrap().parse().unwrap();
+            let strict: u64 = fields.next().unwrap().parse().unwrap();
+            println!("{} {}", idx, append_json_check(max_bytes, emitted_ok, payload_bytes, strict));
+        } else if tag == 2 {
+            let max_nodes: u64 = fields.next().unwrap().parse().unwrap();
+            let kind: u64 = fields.next().unwrap().parse().unwrap();
+            let child_count: u64 = fields.next().unwrap().parse().unwrap();
+            let child_nodes: u64 = fields.next().unwrap().parse().unwrap();
+            let already_seen: u64 = fields.next().unwrap().parse().unwrap();
+            if (child_count < 1000000) & (child_nodes < 1000000000) {
+                let nodes = value_node_count(kind, child_count, child_nodes, already_seen);
+                let outcome = check_limit(max_nodes, nodes);
+                println!("{} {} {}", idx, nodes, outcome);
+            } else {
+                println!("{} RANGE_ERR", idx);
+            }
+        } else if tag == 3 {
+            let already_seen: u64 = fields.next().unwrap().parse().unwrap();
+            let remaining_depth: u64 = fields.next().unwrap().parse().unwrap();
+            println!("{} {}", idx, cycle_step(already_seen, remaining_depth));
+        } else if tag == 4 {
+            let key_bytes: u64 = fields.next().unwrap().parse().unwrap();
+            let val_bytes: u64 = fields.next().unwrap().parse().unwrap();
+            if (key_bytes < 1000000000) & (val_bytes < 1000000000) {
+                println!("{} {}", idx, entry_bytes(key_bytes, val_bytes));
+            } else {
+                println!("{} RANGE_ERR", idx);
+            }
+        }
+    }
+}
