@@ -37,8 +37,12 @@ rules:
   - name: request-body-proxy
     match:
       - "*.go"
+      - "bytecode/**"
+      - "compiler/**"
       - "engine/**"
       - "eventloop/**"
+      - "internal/**"
+      - "syntax/**"
       - "webapi/**"
       - "go.mod"
       - "go.sum"

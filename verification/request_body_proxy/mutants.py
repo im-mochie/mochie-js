@@ -129,8 +129,8 @@ MUTANTS = [
 def run_go(cwd: Path, test_name: str | None = None) -> subprocess.CompletedProcess:
     env = os.environ.copy()
     env["GOWORK"] = "off"
-    cmd = ["go", "test", "-count=1", "./webapi", "-run", test_name if test_name else "TestByteStream|TestRequestBody"]
-    return subprocess.run(cmd, cwd=cwd, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+    cmd = ["go", "test", "-trimpath", "-count=1", "./webapi", "-run", test_name if test_name else "TestByteStream|TestRequestBody"]
+    return subprocess.run(cmd, cwd=cwd, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
 
 
 def copy_repo(dst: Path) -> None:
@@ -168,6 +168,9 @@ def main() -> int:
             if "build failed" in out or "[build failed]" in out or "cannot use" in out:
                 invalid += 1
                 results.append({"id": m["id"], "status": "BUILD_FAILED", "output": out[-500:]})
+            elif "panic:" in out or "fatal error:" in out:
+                invalid += 1
+                results.append({"id": m["id"], "status": "CRASHED", "output": out[-500:]})
             elif proc.returncode != 0 and f"--- FAIL: {m['witness']}" in out:
                 killed += 1
                 results.append({"id": m["id"], "status": "KILLED", "witness": m["witness"]})

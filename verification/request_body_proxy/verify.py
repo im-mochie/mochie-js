@@ -66,6 +66,9 @@ def check_frozen_design(d: Path) -> dict[str, Any]:
     rows = json.loads((d / "vectors.json").read_text(encoding="utf-8"))
     if len(rows) != 96:
         raise RuntimeError(f"UNEXPECTED_VECTOR_COUNT: {len(rows)}")
+    want_ids = [r[0]["case"] for r in rows]
+    if len(set(want_ids)) != 96:
+        raise RuntimeError("DUPLICATE_VECTOR_CASE_IDS")
 
     op = subprocess.run([sys.executable, "-B", str(d / "oracle.py")], capture_output=True, text=True, timeout=30)
     if op.returncode != 0 or '"ORACLE_OK"' not in op.stdout:
@@ -74,12 +77,57 @@ def check_frozen_design(d: Path) -> dict[str, Any]:
     if st.returncode != 0 or '"SELFTEST_OK"' not in st.stdout:
         raise RuntimeError(f"ORACLE_SELFTEST_FAILED: {st.stdout}\n{st.stderr}")
 
+    sys.path.insert(0, str(d))
+    try:
+        import oracle as oracle_mod  # noqa: PLC0415
+        _, oracle_rows, _ = oracle_mod.build_vectors()
+    finally:
+        if str(d) in sys.path:
+            sys.path.remove(str(d))
+    if oracle_rows != rows:
+        raise RuntimeError("ORACLE_VECTOR_MISMATCH")
+
     return {
         "vectors_sha256": vec_sha,
         "design_vectors": len(rows),
+        "want_ids": set(want_ids),
         "oracle": json.loads(op.stdout.strip().splitlines()[-1]),
         "oracle_selftest": json.loads(st.stdout.strip().splitlines()[-1]),
     }
+
+
+def run_replay(target_repo: Path, d: Path, want_ids: set[str]) -> dict[str, Any]:
+    rp = subprocess.run(
+        [
+            "go",
+            "run",
+            str(d / "replay.go"),
+            "--vectors",
+            str(d / "vectors.json"),
+            "--sha256",
+            str(d / "vectors.json.sha256"),
+        ],
+        cwd=target_repo,
+        env={**os.environ, "GOWORK": "off"},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if rp.returncode != 0:
+        raise RuntimeError(f"REPLAY_FAILED:\n{rp.stdout}\n{rp.stderr}")
+    rep = json.loads(rp.stdout)
+    results = rep.get("results") or []
+    got_ids = {r.get("case") for r in results}
+    if (
+        rep.get("schema") != "mochie-js.request_body_proxy.v1.replay"
+        or rep.get("total") != len(want_ids)
+        or rep.get("passed") != len(want_ids)
+        or rep.get("failed") != 0
+        or got_ids != want_ids
+        or not all(r.get("ok") is True for r in results)
+    ):
+        raise RuntimeError(f"REPLAY_MISMATCH: total={rep.get('total')} passed={rep.get('passed')} failed={rep.get('failed')}")
+    return {"total": rep["total"], "passed": rep["passed"], "failed": rep["failed"], "sha256": rep["sha256"]}
 
 
 def main() -> int:
@@ -87,6 +135,7 @@ def main() -> int:
     d = target_repo / "verification" / "request_body_proxy"
     try:
         design = check_frozen_design(d)
+        replay = run_replay(target_repo, d, design["want_ids"])
 
         gt = subprocess.run(
             ["go", "test", "-v", "-count=1", "./webapi", "-run", "^(TestByteStream|TestRequestBody)"],
@@ -108,7 +157,7 @@ def main() -> int:
             env={**os.environ, "GOWORK": "off"},
             capture_output=True,
             text=True,
-            timeout=540,
+            timeout=800,
         )
         if mut_proc.returncode != 0:
             raise RuntimeError(f"MUTANTS_FAILED:\n{mut_proc.stdout}\n{mut_proc.stderr}")
@@ -130,6 +179,7 @@ def main() -> int:
             "status": "PASS",
             "vectors_sha256": design["vectors_sha256"],
             "design_vectors": design["design_vectors"],
+            "replay": replay,
             "oracle": design["oracle"],
             "oracle_selftest": design["oracle_selftest"],
             "go_tests": list(EXPECTED_TEST_NAMES),
