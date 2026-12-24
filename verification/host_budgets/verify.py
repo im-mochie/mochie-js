@@ -13,7 +13,7 @@ import tempfile
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parents[2]
+REPO = HERE.parents[1]
 SPEC_VERSION = "host-budgets-v1.0"
 
 

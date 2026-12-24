@@ -811,6 +811,11 @@ func (rt *Runtime) appendJSON(dst []byte, v Value, strict bool) (out []byte, err
 		}
 		return append(dst, text...), nil
 	}
+	if !ok && err == nil {
+		if maxBytes := r.MaxOutputBytes(); maxBytes > 0 && int64(len("null")) > maxBytes {
+			err = r.OutputLimitError("JSON output exceeds byte limit (%d)", maxBytes)
+		}
+	}
 	if err = r.ReleaseJobs(err); err != nil {
 		return dst, err
 	}

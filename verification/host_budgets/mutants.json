@@ -1,0 +1,53 @@
+{
+  "schema": "mochie-js.host_budgets.v1.mutants",
+  "mutants": [
+    {
+      "id": "m01_skip_fallback_null_bytes",
+      "file": "runtime.go",
+      "old": "\tif !ok && err == nil {\n\t\tif maxBytes := r.MaxOutputBytes(); maxBytes > 0 && int64(len(\"null\")) > maxBytes {\n\t\t\terr = r.OutputLimitError(\"JSON output exceeds byte limit (%d)\", maxBytes)\n\t\t}\n\t}",
+      "new": "\tif false && !ok && err == nil {\n\t\tif maxBytes := r.MaxOutputBytes(); maxBytes > 0 && int64(len(\"null\")) > maxBytes {\n\t\t\terr = r.OutputLimitError(\"JSON output exceeds byte limit (%d)\", maxBytes)\n\t\t}\n\t}",
+      "witness_case": "B01_undefined_max3",
+      "diff_field": "limitErr"
+    },
+    {
+      "id": "m02_skip_empty_container_node",
+      "file": "engine/hostconv.go",
+      "old": "\t\tfor _, e := range x {\n\t\t\tif err := st.charge(r, 8); err != nil {\n\t\t\t\treturn err\n\t\t\t}\n\t\t\tif err := st.chargeHostContents(r, e, depth+1, seen); err != nil {",
+      "new": "\t\tfor _, e := range x {\n\t\t\tif sub, isArr := e.([]any); !isArr || len(sub) > 0 {\n\t\t\t\tif err := st.charge(r, 8); err != nil {\n\t\t\t\t\treturn err\n\t\t\t\t}\n\t\t\t}\n\t\t\tif err := st.chargeHostContents(r, e, depth+1, seen); err != nil {",
+      "witness_case": "B02_go_any_two_arrays_max2",
+      "diff_field": "limitErr"
+    },
+    {
+      "id": "m03_double_count_dynamic_map_keys",
+      "file": "engine/hostconv.go",
+      "old": "\t\tfor key, e := range x {\n\t\t\tif err := st.chargeBytes(r, int64(len(key))); err != nil {\n\t\t\t\treturn err\n\t\t\t}\n\t\t\tif err := st.charge(r, 8); err != nil {",
+      "new": "\t\tfor key, e := range x {\n\t\t\tif err := st.charge(r, int64(len(key))); err != nil {\n\t\t\t\treturn err\n\t\t\t}\n\t\t\tif err := st.charge(r, 8); err != nil {",
+      "witness_case": "B03_go_dyn_map_kv_max2",
+      "diff_field": "limitErr"
+    },
+    {
+      "id": "m04_reexpand_shared_value",
+      "file": "engine/hostconv.go",
+      "old": "\t\tk := hostVisitKey{ptr: reflect.ValueOf(x).Pointer(), kind: reflect.Slice, typ: reflect.TypeFor[[]any](), len: len(x)}\n\t\tif _, dup := seen[k]; dup {\n\t\t\treturn nil\n\t\t}",
+      "new": "\t\tk := hostVisitKey{ptr: reflect.ValueOf(x).Pointer(), kind: reflect.Slice, typ: reflect.TypeFor[[]any](), len: len(x)}\n\t\tif _, dup := seen[k]; dup && false {\n\t\t\treturn nil\n\t\t}",
+      "witness_case": "S_go_shared_arr_max5",
+      "diff_field": "limitErr"
+    },
+    {
+      "id": "m05_zero_limit_rejects",
+      "file": "engine/hostconv.go",
+      "old": "\tif st.maxNodes > 0 {\n\t\tst.nodes++\n\t\tif st.nodes > st.maxNodes {",
+      "new": "\tif st.maxNodes >= 0 {\n\t\tst.nodes++\n\t\tif st.nodes > st.maxNodes {",
+      "witness_case": "B02_go_any_two_arrays_max0",
+      "diff_field": "limitErr"
+    },
+    {
+      "id": "m06_double_count_root_container",
+      "file": "engine/hostconv.go",
+      "old": "\tcase map[string]string:\n\t\tif len(x) == 0 {\n\t\t\treturn nil\n\t\t}\n\t\tk := hostVisitKey{ptr: reflect.ValueOf(x).Pointer(), kind: reflect.Map, typ: reflect.TypeFor[map[string]string]()}",
+      "new": "\tcase map[string]string:\n\t\tif err := st.charge(r, 8); err != nil {\n\t\t\treturn err\n\t\t}\n\t\tif len(x) == 0 {\n\t\t\treturn nil\n\t\t}\n\t\tk := hostVisitKey{ptr: reflect.ValueOf(x).Pointer(), kind: reflect.Map, typ: reflect.TypeFor[map[string]string]()}",
+      "witness_case": "B03_go_str_map_kv_max2",
+      "diff_field": "limitErr"
+    }
+  ]
+}

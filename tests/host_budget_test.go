@@ -358,4 +358,235 @@ export function bump() { return ++count; }
 		require.NoError(t, err)
 		require.Equal(t, int64(1), func() any { g, _ := rt2.ToGo(v3); return g }())
 	})
+
+	t.Run("AppendJSONFallbackNullBytesContract", func(t *testing.T) {
+		mod, err := moejs.Compile("append_budget.js", `
+export function makeFn() { return function() {}; }
+export function makeSym() { return Symbol("s"); }
+export function makeToJSONUndef() { return { toJSON() { return undefined; } }; }
+export function makeToJSONUndefQueued() {
+  return {
+    toJSON() {
+      queueMicrotask(() => { globalThis.__bud1Ran = true; });
+      return undefined;
+    }
+  };
+}
+export function didRun() { return !!globalThis.__bud1Ran; }
+export function resetRun() { globalThis.__bud1Ran = false; }
+export function makeZh() { return "中"; }
+export function makeQuote() { return "\""; }
+`)
+		require.NoError(t, err)
+
+		call := func(rt *moejs.Runtime, name string) moejs.Value {
+			h, err := mod.Hook(name)
+			require.NoError(t, err)
+			v, err := rt.Call(h)
+			require.NoError(t, err)
+			return v
+		}
+
+		for _, maxB := range []int64{0, 3, 4, 5} {
+			rt := moejs.NewRuntime(moejs.Options{MaxOutputBytes: maxB})
+			require.NoError(t, rt.Load(mod))
+
+			for _, tc := range []struct {
+				name string
+				val  moejs.Value
+			}{
+				{"null", moejs.Null()},
+				{"undefined", moejs.Undefined()},
+				{"fn", call(rt, "makeFn")},
+				{"symbol", call(rt, "makeSym")},
+				{"toJSON_undefined", call(rt, "makeToJSONUndef")},
+			} {
+				prefix := []byte("p:")
+				out, err := rt.AppendJSON(prefix, tc.val)
+				if maxB == 3 {
+					require.ErrorIs(t, err, moejs.ErrOutputLimit, "%s max=%d", tc.name, maxB)
+					require.Equal(t, prefix, out, "%s max=%d", tc.name, maxB)
+				} else {
+					require.NoError(t, err, "%s max=%d", tc.name, maxB)
+					require.Equal(t, "p:null", string(out), "%s max=%d", tc.name, maxB)
+				}
+			}
+
+			// Spare capacity must not bypass the fallback byte check or corrupt prefix.
+			spare := make([]byte, 2, 66)
+			copy(spare, "p:")
+			out, err := rt.AppendJSON(spare, moejs.Undefined())
+			if maxB == 3 {
+				require.ErrorIs(t, err, moejs.ErrOutputLimit)
+				require.Equal(t, "p:", string(out))
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, "p:null", string(out))
+			}
+
+			// Strict mode must preserve LossyJSONError even when maxBytes=3.
+			out, err = rt.AppendJSONWith([]byte("p:"), moejs.Undefined(), moejs.JSONOptions{Strict: true})
+			var lossErr *moejs.LossyJSONError
+			require.True(t, errors.As(err, &lossErr), "max=%d err=%v", maxB, err)
+			require.False(t, errors.Is(err, moejs.ErrOutputLimit))
+			require.Equal(t, "p:", string(out))
+
+			// Queued microtask during toJSON()->undefined must stay isolated cleanly.
+			call(rt, "resetRun")
+			qv := call(rt, "makeToJSONUndefQueued")
+			out, err = rt.AppendJSON([]byte("p:"), qv)
+			if maxB == 3 {
+				require.ErrorIs(t, err, moejs.ErrOutputLimit)
+				require.Equal(t, "p:", string(out))
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, "p:null", string(out))
+				ran, err := rt.AppendJSON(nil, call(rt, "didRun"))
+				require.NoError(t, err)
+				require.Equal(t, "true", string(ran))
+			}
+
+			// 123 fits in 3 bytes; UTF-8 "中" takes 5 bytes; escaped quote "\"" takes 4 bytes.
+			out, err = rt.AppendJSON([]byte("p:"), moejs.Int(123))
+			require.NoError(t, err)
+			require.Equal(t, "p:123", string(out))
+			// Next call after limit error must not stay poisoned.
+			zh := call(rt, "makeZh")
+			out, err = rt.AppendJSON([]byte("p:"), zh)
+			if maxB == 3 || maxB == 4 {
+				require.ErrorIs(t, err, moejs.ErrOutputLimit)
+				require.Equal(t, "p:", string(out))
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, "p:\"中\"", string(out))
+			}
+			qt := call(rt, "makeQuote")
+			out, err = rt.AppendJSON([]byte("p:"), qt)
+			if maxB == 3 {
+				require.ErrorIs(t, err, moejs.ErrOutputLimit)
+				require.Equal(t, "p:", string(out))
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, "p:\"\\\"\"", string(out))
+			}
+			rt.ReleaseCallData()
+		}
+	})
+
+	t.Run("UniformToGoNodeCountingAndMonotonicity", func(t *testing.T) {
+		type namedMap map[string]string
+		type twoField struct {
+			A string
+			B int
+		}
+		mod, err := moejs.Compile("nodes_budget.js", `
+export function makeDictKV() {
+  const o = { a: "b", drop: 1 };
+  delete o.drop;
+  return o;
+}
+export function makeSharedArr() {
+  const s = [1, 2];
+  return [s, s];
+}
+export function makeCyclicMap() {
+  const m = { ok: true };
+  m.self = m;
+  return m;
+}
+`)
+		require.NoError(t, err)
+
+		cases := []struct {
+			name  string
+			exact int
+			build func(rt *moejs.Runtime) moejs.Value
+		}{
+			{"go_empty_arr", 1, func(rt *moejs.Runtime) moejs.Value { v, err := rt.FromGo([]any{}); require.NoError(t, err); return v }},
+			{"go_empty_obj", 1, func(rt *moejs.Runtime) moejs.Value { v, err := rt.FromGo(map[string]any{}); require.NoError(t, err); return v }},
+			{"js_empty_arr", 1, func(rt *moejs.Runtime) moejs.Value { v, err := rt.ParseJSONString(`[]`); require.NoError(t, err); return v }},
+			{"js_empty_obj", 1, func(rt *moejs.Runtime) moejs.Value { v, err := rt.ParseJSONString(`{}`); require.NoError(t, err); return v }},
+			{"go_two_empty_arrays", 3, func(rt *moejs.Runtime) moejs.Value { v, err := rt.FromGo([]any{[]any{}, []any{}}); require.NoError(t, err); return v }},
+			{"js_two_empty_arrays", 3, func(rt *moejs.Runtime) moejs.Value { v, err := rt.ParseJSONString(`[[],[]]`); require.NoError(t, err); return v }},
+			{"go_two_empty_strings", 3, func(rt *moejs.Runtime) moejs.Value { v, err := rt.FromGo([]any{"", ""}); require.NoError(t, err); return v }},
+			{"js_obj_kv", 2, func(rt *moejs.Runtime) moejs.Value { v, err := rt.ParseJSONString(`{"a":"b"}`); require.NoError(t, err); return v }},
+			{"js_dict_kv", 2, func(rt *moejs.Runtime) moejs.Value {
+				h, err := mod.Hook("makeDictKV")
+				require.NoError(t, err)
+				v, err := rt.Call(h)
+				require.NoError(t, err)
+				return v
+			}},
+			{"go_dyn_map_kv", 2, func(rt *moejs.Runtime) moejs.Value { v, err := rt.FromGo(map[string]any{"a": "b"}); require.NoError(t, err); return v }},
+			{"go_str_map_kv", 2, func(rt *moejs.Runtime) moejs.Value { v, err := rt.FromGo(map[string]string{"a": "b"}); require.NoError(t, err); return v }},
+			{"go_named_map_kv", 2, func(rt *moejs.Runtime) moejs.Value { v, err := rt.FromGo(namedMap{"a": "b"}); require.NoError(t, err); return v }},
+			{"go_struct_two_fields", 3, func(rt *moejs.Runtime) moejs.Value { v, err := rt.FromGo(twoField{A: "x", B: 1}); require.NoError(t, err); return v }},
+			{"go_typed_list_two", 4, func(rt *moejs.Runtime) moejs.Value { v, err := rt.FromGo(map[string][]string{"a": {"x", "y"}}); require.NoError(t, err); return v }},
+			{"go_typed_list_nil", 2, func(rt *moejs.Runtime) moejs.Value { v, err := rt.FromGo(map[string][]string{"a": nil}); require.NoError(t, err); return v }},
+			{"go_shared_arr", 5, func(rt *moejs.Runtime) moejs.Value {
+				s := []any{1, 2}
+				v, err := rt.FromGo([]any{s, s})
+				require.NoError(t, err)
+				return v
+			}},
+			{"js_shared_arr", 5, func(rt *moejs.Runtime) moejs.Value {
+				h, err := mod.Hook("makeSharedArr")
+				require.NoError(t, err)
+				v, err := rt.Call(h)
+				require.NoError(t, err)
+				return v
+			}},
+			{"go_cyclic_map", 3, func(rt *moejs.Runtime) moejs.Value {
+				m := map[string]any{"ok": true}
+				m["self"] = m
+				v, err := rt.FromGo(m)
+				require.NoError(t, err)
+				return v
+			}},
+			{"js_cyclic_map", 3, func(rt *moejs.Runtime) moejs.Value {
+				h, err := mod.Hook("makeCyclicMap")
+				require.NoError(t, err)
+				v, err := rt.Call(h)
+				require.NoError(t, err)
+				return v
+			}},
+			{"go_cyclic_slice", 2, func(rt *moejs.Runtime) moejs.Value {
+				s := make([]any, 1)
+				s[0] = s
+				v, err := rt.FromGo(s)
+				require.NoError(t, err)
+				return v
+			}},
+			{"go_slice_of_maps", 4, func(rt *moejs.Runtime) moejs.Value {
+				v, err := rt.FromGo([]map[string]any{{"a": 1}, {}})
+				require.NoError(t, err)
+				return v
+			}},
+			{"go_shared_typed_list", 4, func(rt *moejs.Runtime) moejs.Value {
+				s := []string{"x"}
+				v, err := rt.FromGo(map[string][]string{"a": s, "b": s})
+				require.NoError(t, err)
+				return v
+			}},
+		}
+
+		for _, tc := range cases {
+			limits := []int{0, tc.exact, tc.exact + 1}
+			if tc.exact > 1 {
+				limits = append([]int{tc.exact - 1}, limits...)
+			}
+			for _, lim := range limits {
+				rt := moejs.NewRuntime(moejs.Options{MaxToGoNodes: lim})
+				require.NoError(t, rt.Load(mod))
+				v := tc.build(rt)
+				_, err := rt.ToGo(v)
+				if lim > 0 && lim < tc.exact {
+					require.ErrorIs(t, err, moejs.ErrOutputLimit, "%s maxNodes=%d exact=%d", tc.name, lim, tc.exact)
+				} else {
+					require.NoError(t, err, "%s maxNodes=%d exact=%d", tc.name, lim, tc.exact)
+				}
+				rt.ReleaseCallData()
+			}
+		}
+	})
 }

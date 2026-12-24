@@ -32,6 +32,11 @@ var ErrTooDeep = errors.New("nesting is too deep")
 // RealmOptions.MaxToGoNodes.
 var ErrOutputLimit = errors.New("output exceeds configured limit")
 
+// OutputLimitError returns a RangeError wrapping ErrOutputLimit.
+func (r *Realm) OutputLimitError(format string, args ...any) error {
+	return r.outputLimitError(format, args...)
+}
+
 // outputLimitError returns a RangeError wrapping ErrOutputLimit.
 func (r *Realm) outputLimitError(format string, args ...any) error {
 	o := r.NewError(KindRangeError, format, args...)
@@ -489,74 +494,102 @@ type hostVisitKey struct {
 	len  int
 }
 
-// chargeHostValue accounts for an unmodified Go host container returned
-// directly by HostValue so MaxOutputBytes and MaxToGoNodes cannot be bypassed
-// by read-only pass-through hooks (including nested structs, named maps, typed
-// slices, and *big.Int) while remaining cycle-safe. The root container itself
-// was already charged by toGo.
-func (st *toGoState) chargeHostValue(r *Realm, v any, depth int, seen map[hostVisitKey]struct{}) error {
-	if depth >= MaxToGoDepth {
-		return r.tooDeep("Nesting is too deep to export to Go (more than %d levels)")
-	}
+// chargeHostContents accounts for the descendants and payload bytes of an
+// unmodified Go host value returned directly by HostValue so MaxOutputBytes
+// and MaxToGoNodes cannot be bypassed by read-only pass-through hooks while
+// remaining cycle-safe. Callers (toGo or the parent container loop) already
+// charged 1 node and 8 base bytes for v's own slot; empty containers, nil
+// values, and already-seen refs therefore add 0 extra nodes, and map keys
+// charge estimated UTF-8 bytes only.
+func (st *toGoState) chargeHostContents(r *Realm, v any, depth int, seen map[hostVisitKey]struct{}) error {
 	switch x := v.(type) {
 	case nil, bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
-		return st.charge(r, 8)
+		return nil
 	case string:
-		return st.charge(r, int64(len(x))+8)
+		return st.chargeBytes(r, int64(len(x)))
 	case json.RawMessage:
-		return st.charge(r, int64(len(x)))
+		return st.chargeBytes(r, int64(len(x)))
 	case json.Number:
-		return st.charge(r, int64(len(x))+8)
+		return st.chargeBytes(r, int64(len(x)))
 	case []byte:
-		return st.charge(r, int64(len(x)))
+		return st.chargeBytes(r, int64(len(x)))
 	case *big.Int:
 		if x == nil {
-			return st.charge(r, 8)
+			return nil
 		}
-		return st.charge(r, int64(x.BitLen()/8+8))
+		return st.chargeBytes(r, int64(x.BitLen()/8))
 	case map[string]any:
-		if x == nil {
+		if len(x) == 0 {
 			return nil
 		}
 		k := hostVisitKey{ptr: reflect.ValueOf(x).Pointer(), kind: reflect.Map, typ: reflect.TypeFor[map[string]any]()}
 		if _, dup := seen[k]; dup {
-			return st.charge(r, 8)
+			return nil
 		}
 		seen[k] = struct{}{}
+		if depth >= MaxToGoDepth {
+			return r.tooDeep("Nesting is too deep to export to Go (more than %d levels)")
+		}
 		for key, e := range x {
-			if err := st.charge(r, int64(len(key))+8); err != nil {
+			if err := st.chargeBytes(r, int64(len(key))); err != nil {
 				return err
 			}
-			if err := st.chargeHostValue(r, e, depth+1, seen); err != nil {
+			if err := st.charge(r, 8); err != nil {
+				return err
+			}
+			if err := st.chargeHostContents(r, e, depth+1, seen); err != nil {
 				return err
 			}
 		}
 	case map[string]string:
-		if x == nil {
+		if len(x) == 0 {
 			return nil
 		}
 		k := hostVisitKey{ptr: reflect.ValueOf(x).Pointer(), kind: reflect.Map, typ: reflect.TypeFor[map[string]string]()}
 		if _, dup := seen[k]; dup {
-			return st.charge(r, 8)
+			return nil
 		}
 		seen[k] = struct{}{}
+		if depth >= MaxToGoDepth {
+			return r.tooDeep("Nesting is too deep to export to Go (more than %d levels)")
+		}
 		for key, s := range x {
-			if err := st.charge(r, int64(len(key)+len(s))+8); err != nil {
+			if err := st.chargeBytes(r, int64(len(key))); err != nil {
+				return err
+			}
+			if err := st.charge(r, int64(len(s))+8); err != nil {
 				return err
 			}
 		}
 	case map[string][]string:
-		if x == nil {
+		if len(x) == 0 {
 			return nil
 		}
 		k := hostVisitKey{ptr: reflect.ValueOf(x).Pointer(), kind: reflect.Map, typ: reflect.TypeFor[map[string][]string]()}
 		if _, dup := seen[k]; dup {
-			return st.charge(r, 8)
+			return nil
 		}
 		seen[k] = struct{}{}
+		if depth >= MaxToGoDepth {
+			return r.tooDeep("Nesting is too deep to export to Go (more than %d levels)")
+		}
 		for key, list := range x {
-			if err := st.charge(r, int64(len(key))+8); err != nil {
+			if err := st.chargeBytes(r, int64(len(key))); err != nil {
 				return err
+			}
+			if err := st.charge(r, 8); err != nil {
+				return err
+			}
+			if len(list) == 0 {
+				continue
+			}
+			lk := hostVisitKey{ptr: reflect.ValueOf(list).Pointer(), kind: reflect.Slice, typ: reflect.TypeFor[[]string](), len: len(list)}
+			if _, dup := seen[lk]; dup {
+				continue
+			}
+			seen[lk] = struct{}{}
+			if depth+1 >= MaxToGoDepth {
+				return r.tooDeep("Nesting is too deep to export to Go (more than %d levels)")
 			}
 			for _, s := range list {
 				if err := st.charge(r, int64(len(s))+8); err != nil {
@@ -570,15 +603,32 @@ func (st *toGoState) chargeHostValue(r *Realm, v any, depth int, seen map[hostVi
 		}
 		k := hostVisitKey{ptr: reflect.ValueOf(x).Pointer(), kind: reflect.Slice, typ: reflect.TypeFor[[]any](), len: len(x)}
 		if _, dup := seen[k]; dup {
-			return st.charge(r, 8)
+			return nil
 		}
 		seen[k] = struct{}{}
+		if depth >= MaxToGoDepth {
+			return r.tooDeep("Nesting is too deep to export to Go (more than %d levels)")
+		}
 		for _, e := range x {
-			if err := st.chargeHostValue(r, e, depth+1, seen); err != nil {
+			if err := st.charge(r, 8); err != nil {
+				return err
+			}
+			if err := st.chargeHostContents(r, e, depth+1, seen); err != nil {
 				return err
 			}
 		}
 	case []string:
+		if len(x) == 0 {
+			return nil
+		}
+		k := hostVisitKey{ptr: reflect.ValueOf(x).Pointer(), kind: reflect.Slice, typ: reflect.TypeFor[[]string](), len: len(x)}
+		if _, dup := seen[k]; dup {
+			return nil
+		}
+		seen[k] = struct{}{}
+		if depth >= MaxToGoDepth {
+			return r.tooDeep("Nesting is too deep to export to Go (more than %d levels)")
+		}
 		for _, s := range x {
 			if err := st.charge(r, int64(len(s))+8); err != nil {
 				return err
@@ -590,122 +640,150 @@ func (st *toGoState) chargeHostValue(r *Realm, v any, depth int, seen map[hostVi
 		}
 		k := hostVisitKey{ptr: reflect.ValueOf(x).Pointer(), kind: reflect.Slice, typ: reflect.TypeFor[[]map[string]any](), len: len(x)}
 		if _, dup := seen[k]; dup {
-			return st.charge(r, 8)
+			return nil
 		}
 		seen[k] = struct{}{}
+		if depth >= MaxToGoDepth {
+			return r.tooDeep("Nesting is too deep to export to Go (more than %d levels)")
+		}
 		for _, m := range x {
 			if err := st.charge(r, 8); err != nil {
 				return err
 			}
-			if err := st.chargeHostValue(r, m, depth+1, seen); err != nil {
+			if err := st.chargeHostContents(r, m, depth+1, seen); err != nil {
 				return err
 			}
 		}
 	default:
-		return st.chargeReflectValue(r, reflect.ValueOf(v), depth, seen)
+		return st.chargeReflectContents(r, reflect.ValueOf(v), depth, seen)
 	}
 	return nil
 }
 
-func (st *toGoState) chargeReflectValue(r *Realm, rv reflect.Value, depth int, seen map[hostVisitKey]struct{}) error {
+func (st *toGoState) chargeReflectContents(r *Realm, rv reflect.Value, depth int, seen map[hostVisitKey]struct{}) error {
 	if !rv.IsValid() {
-		return st.charge(r, 8)
-	}
-	if depth >= MaxToGoDepth {
-		return r.tooDeep("Nesting is too deep to export to Go (more than %d levels)")
+		return nil
 	}
 	if rv.CanInterface() {
 		if bi, ok := rv.Interface().(*big.Int); ok {
 			if bi == nil {
-				return st.charge(r, 8)
+				return nil
 			}
-			return st.charge(r, int64(bi.BitLen()/8+8))
+			return st.chargeBytes(r, int64(bi.BitLen()/8))
 		}
 	}
 	switch rv.Kind() {
 	case reflect.Interface:
 		if rv.IsNil() {
-			return st.charge(r, 8)
+			return nil
 		}
-		return st.chargeReflectValue(r, rv.Elem(), depth+1, seen)
+		return st.chargeReflectContents(r, rv.Elem(), depth, seen)
 	case reflect.Pointer:
 		if rv.IsNil() {
-			return st.charge(r, 8)
+			return nil
 		}
 		k := hostVisitKey{ptr: rv.Pointer(), kind: reflect.Pointer, typ: rv.Type()}
 		if _, dup := seen[k]; dup {
-			return st.charge(r, 8)
+			return nil
 		}
 		seen[k] = struct{}{}
-		return st.chargeReflectValue(r, rv.Elem(), depth+1, seen)
+		if depth >= MaxToGoDepth {
+			return r.tooDeep("Nesting is too deep to export to Go (more than %d levels)")
+		}
+		return st.chargeReflectContents(r, rv.Elem(), depth+1, seen)
 	case reflect.String:
-		return st.charge(r, int64(rv.Len())+8)
+		return st.chargeBytes(r, int64(rv.Len()))
 	case reflect.Map:
-		if rv.IsNil() {
-			return st.charge(r, 8)
+		if rv.IsNil() || rv.Len() == 0 {
+			return nil
 		}
 		k := hostVisitKey{ptr: rv.Pointer(), kind: reflect.Map, typ: rv.Type()}
 		if _, dup := seen[k]; dup {
-			return st.charge(r, 8)
+			return nil
 		}
 		seen[k] = struct{}{}
+		if depth >= MaxToGoDepth {
+			return r.tooDeep("Nesting is too deep to export to Go (more than %d levels)")
+		}
 		iter := rv.MapRange()
 		for iter.Next() {
-			if err := st.chargeReflectValue(r, iter.Key(), depth+1, seen); err != nil {
+			var keyBytes int64 = 8
+			if iter.Key().Kind() == reflect.String {
+				keyBytes = int64(iter.Key().Len())
+			}
+			if err := st.chargeBytes(r, keyBytes); err != nil {
 				return err
 			}
-			if err := st.chargeReflectValue(r, iter.Value(), depth+1, seen); err != nil {
+			if err := st.charge(r, 8); err != nil {
+				return err
+			}
+			if err := st.chargeReflectContents(r, iter.Value(), depth+1, seen); err != nil {
 				return err
 			}
 		}
 		return nil
 	case reflect.Slice:
-		if rv.IsNil() {
-			return st.charge(r, 8)
-		}
-		if rv.Len() == 0 {
-			return st.charge(r, 8)
+		if rv.IsNil() || rv.Len() == 0 {
+			return nil
 		}
 		k := hostVisitKey{ptr: rv.Pointer(), kind: reflect.Slice, typ: rv.Type(), len: rv.Len()}
 		if _, dup := seen[k]; dup {
-			return st.charge(r, 8)
+			return nil
 		}
 		seen[k] = struct{}{}
 		if rv.Type().Elem().Kind() == reflect.Uint8 {
-			return st.charge(r, int64(rv.Len()))
+			return st.chargeBytes(r, int64(rv.Len()))
+		}
+		if depth >= MaxToGoDepth {
+			return r.tooDeep("Nesting is too deep to export to Go (more than %d levels)")
 		}
 		for i := range rv.Len() {
-			if err := st.chargeReflectValue(r, rv.Index(i), depth+1, seen); err != nil {
+			if err := st.charge(r, 8); err != nil {
+				return err
+			}
+			if err := st.chargeReflectContents(r, rv.Index(i), depth+1, seen); err != nil {
 				return err
 			}
 		}
 		return nil
 	case reflect.Array:
+		if rv.Len() == 0 {
+			return nil
+		}
 		if rv.Type().Elem().Kind() == reflect.Uint8 {
-			return st.charge(r, int64(rv.Len()))
+			return st.chargeBytes(r, int64(rv.Len()))
+		}
+		if depth >= MaxToGoDepth {
+			return r.tooDeep("Nesting is too deep to export to Go (more than %d levels)")
 		}
 		for i := range rv.Len() {
-			if err := st.chargeReflectValue(r, rv.Index(i), depth+1, seen); err != nil {
+			if err := st.charge(r, 8); err != nil {
+				return err
+			}
+			if err := st.chargeReflectContents(r, rv.Index(i), depth+1, seen); err != nil {
 				return err
 			}
 		}
 		return nil
 	case reflect.Struct:
-		if err := st.charge(r, 8); err != nil {
-			return err
-		}
 		t := rv.Type()
 		for i := range rv.NumField() {
 			if !t.Field(i).IsExported() {
 				continue
 			}
-			if err := st.chargeReflectValue(r, rv.Field(i), depth+1, seen); err != nil {
+			if depth >= MaxToGoDepth {
+				return r.tooDeep("Nesting is too deep to export to Go (more than %d levels)")
+			}
+			if err := st.charge(r, 8); err != nil {
+				return err
+			}
+			if err := st.chargeReflectContents(r, rv.Field(i), depth+1, seen); err != nil {
 				return err
 			}
 		}
 		return nil
 	default:
-		return st.charge(r, 8)
+		return nil
 	}
 }
 
@@ -786,13 +864,10 @@ func (r *Realm) toGo(v Value, st *toGoState) (any, error) {
 		if src, ok := o.HostValue(); ok {
 			if st != nil && (st.maxNodes > 0 || st.maxBytes > 0) {
 				if raw, isRaw := src.(json.RawMessage); isRaw {
-					if st.maxBytes > 0 {
-						st.bytes += int64(len(raw))
-						if st.bytes > st.maxBytes {
-							return nil, r.outputLimitError("Exported value exceeds byte limit (%d)", st.maxBytes)
-						}
+					if err := st.chargeBytes(r, int64(len(raw))); err != nil {
+						return nil, err
 					}
-				} else if err := st.chargeHostValue(r, src, st.depth, make(map[hostVisitKey]struct{})); err != nil {
+				} else if err := st.chargeHostContents(r, src, st.depth, make(map[hostVisitKey]struct{})); err != nil {
 					return nil, err
 				}
 			}

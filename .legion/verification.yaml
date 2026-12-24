@@ -9,3 +9,19 @@ verifiers:
     timeout_sec: 1800
     spec_version: "interop-v2.1"
     replay_target: REAL_IMPL
+  host-budgets:
+    repo: "."
+    runner: local
+    command: "python3 -B verification/host_budgets/verify.py"
+    timeout_sec: 600
+    spec_version: "host-budgets-v1.0"
+    replay_target: REAL_IMPL
+rules:
+  - name: host-budgets
+    match:
+      - "runtime.go"
+      - "engine/hostconv.go"
+      - "tests/host_budget_test.go"
+      - "verification/host_budgets/**"
+    verifiers:
+      - host-budgets
