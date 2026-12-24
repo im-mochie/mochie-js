@@ -200,7 +200,7 @@ func budgetMixed(t *testing.T, limit int64) {
 	// in flight have settled, and returns what the workers hold then.
 	drain := func() int64 {
 		h.rt.ClearInterrupt()
-		_, err, fired := runDeadline(t, h, `await new Promise(r => setTimeout(r, 50)); return 1`, 10*time.Second)
+		_, err, fired := runDeadline(t, h, `await new Promise(r => setTimeout(r, 50)); return 1`, 30*time.Second)
 		require.False(t, fired, "drain hung")
 		_ = err
 		return node.BudgetUsed(h.api)

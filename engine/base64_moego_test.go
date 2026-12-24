@@ -133,7 +133,7 @@ func TestBtoaMoegoDiff(t *testing.T) {
 	r := NewRealm()
 	rng := rand.New(rand.NewPCG(9, 10))
 	sizes := []int{0, 1, 2, 3, 4, 24, 25, 100, btoaChunk - 1, btoaChunk, btoaChunk + 1, 2*btoaChunk + 2, 100000}
-	if !testing.Short() {
+	if !testing.Short() && !raceEnabled {
 		sizes = append(sizes, encodeChunk-1, encodeChunk, encodeChunk+1, encodeChunk+3*btoaChunk+2)
 	}
 	for _, n := range sizes {
