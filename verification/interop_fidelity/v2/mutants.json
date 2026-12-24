@@ -96,8 +96,8 @@
     {
       "id": "m_a1_03_float_equal_raw_reuse",
       "file": "engine/hostlazy.go",
-      "old": "\t\treturn bytes.Equal(rawBytes(rawText(snap)), x)",
-      "new": "\t\treturn x != nil",
+      "old": "\t\tif snap == \"\" || !bytes.Equal(rawBytes(rawText(snap)), x) {\n\t\t\treturn false\n\t\t}",
+      "new": "\t\tif snap == \"\" || x == nil {\n\t\t\treturn false\n\t\t}",
       "witness_case": "I04_reuse_num_9007199254740993",
       "diff_field": "extraJson",
       "description": "A1-3: accepts mutated primitive raw bytes without exact byte equality"

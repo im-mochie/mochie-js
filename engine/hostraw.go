@@ -80,7 +80,11 @@ func (r *Realm) fromRawJSONString(s string, h *hostHeap) (Value, error) {
 				case n == 0 && top:
 					return ObjectValue(r.NewObject()), nil
 				case n == 0:
-					return h.emptyObject(), nil
+					o := initObject(h.object(), ClassObject, r.plainRoot)
+					rs := &rawState{text: rawText(s)}
+					o.flags |= flagHostNode
+					o.setPayloadKind(kindRawState, rs)
+					return ObjectValue(o), nil
 				case top:
 					return ObjectValue(h.mapNode(h.rootObject(), kindTopRawText, rawText(s))), nil
 				}
@@ -93,7 +97,13 @@ func (r *Realm) fromRawJSONString(s string, h *hostHeap) (Value, error) {
 				a = h.array()
 			}
 			if n == 0 {
-				return ObjectValue(r.initArray(a, nil, 0)), nil
+				o := r.initArray(a, nil, 0)
+				if !top {
+					rs := &rawState{text: rawText(s)}
+					o.flags |= flagHostNode
+					o.setPayloadKind(kindRawState, rs)
+				}
+				return ObjectValue(o), nil
 			}
 			kind := hostSliceRaw
 			if top {

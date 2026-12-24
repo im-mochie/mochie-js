@@ -1474,7 +1474,7 @@ func (r *Realm) copyDataProp(target, from *Object, k PropertyKey, excl []Propert
 // [[DefineOwnProperty]] builds a descriptor of the current property and
 // validates the new one against it. Any other takes the general path.
 func (r *Realm) createDataProp(target *Object, k PropertyKey, v Value) error {
-	if target.class == ClassObject && target.flags&(flagExtensible|flagDict|flagHasLazy|flagShared) == flagExtensible && !k.IsIndex() {
+	if target.class == ClassObject && target.flags&(flagExtensible|flagDict|flagHasLazy|flagShared|flagHostNode) == flagExtensible && !k.IsIndex() {
 		slot, attrs, ok := target.shape.Lookup(k)
 		if !ok {
 			target.addNamed(r, k, propCell{value: v, attrs: attrDefault})

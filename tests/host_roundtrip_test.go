@@ -378,5 +378,109 @@ export function makePlain() { return { extra: 0, id: 0, model: "chat", tags: [] 
 		require.False(t, sameA2)
 		require.Contains(t, jA2, `"extra":{"nested":{"a":2}}`)
 		require.Equal(t, `{"nested":{"a":1}}`, string(inA2["extra"].(json.RawMessage)))
+
+		// I05 untouched typed nil read-only control.
+		readHdrMod, err := moejs.Compile("read_hdr.js", `
+export function readHeadersTags(x) { if (!Array.isArray(x.headers.tags)) throw new Error("bad"); return x; }
+export function mutateEmptyObj(x) { x.extra.k = 1; return x; }
+export function mutateDeleteEmptyObj(x) { x.extra.k = 1; delete x.extra.k; return x; }
+export function pushEmptyArr(x) { x.extra.push(1); return x; }
+export function pushPopEmptyArr(x) { x.extra.push(1); x.extra.pop(); return x; }
+export function pushExpandedRawArr(x) { x.extra.push(3); return x; }
+export function fillExpandedRawArr(x) { x.extra.fill(9); return x; }
+export function fillSameValueList(x) { x.list.fill(x.list[0]); return x; }
+export function polySetID(x) { if (x.model !== "chat") return x; x.id = 9007199254740992; return x; }
+export function makePlainA() { return { extra: 0, id: 0, model: "chat", tags: [] }; }
+export function makePlainB() { return { a: 1, id: 0, model: "chat" }; }
+`)
+		require.NoError(t, err)
+		readHdrRT := moejs.NewRuntime(moejs.Options{})
+		require.NoError(t, readHdrRT.Load(readHdrMod))
+		callR := func(name string, in map[string]any) (map[string]any, string, bool) {
+			h, err := readHdrMod.Hook(name)
+			require.NoError(t, err)
+			arg, err := readHdrRT.FromGo(in)
+			require.NoError(t, err)
+			res, err := readHdrRT.Call(h, arg)
+			require.NoError(t, err)
+			g, err := readHdrRT.ToGo(res)
+			require.NoError(t, err)
+			b, err := json.Marshal(g)
+			require.NoError(t, err)
+			m := g.(map[string]any)
+			same := reflect.ValueOf(m).Pointer() == reflect.ValueOf(in).Pointer()
+			readHdrRT.ReleaseCallData()
+			return m, string(b), same
+		}
+
+		// Untouched typed nil read-only control.
+		inHdrRO := map[string]any{
+			"model":   "chat",
+			"id":      int64(9007199254740993),
+			"tags":    []string(nil),
+			"extra":   json.RawMessage(`{"ok":true}`),
+			"headers": map[string][]string{"tags": nil},
+		}
+		mHdrRO, jHdrRO, sameHdrRO := callR("readHeadersTags", inHdrRO)
+		require.True(t, sameHdrRO)
+		require.Equal(t, int64(9007199254740993), mHdrRO["id"])
+		require.Contains(t, jHdrRO, `"headers":{"tags":null}`)
+
+		// Mutating empty nested RawMessage containers ({} and []) must detach & export writes.
+		_, jEO1, sameEO1 := callR("mutateEmptyObj", map[string]any{"model": "chat", "id": int64(9007199254740993), "tags": []string(nil), "extra": json.RawMessage(`{}`)})
+		require.False(t, sameEO1)
+		require.Contains(t, jEO1, `"extra":{"k":1}`)
+		_, jEO2, sameEO2 := callR("mutateDeleteEmptyObj", map[string]any{"model": "chat", "id": int64(9007199254740993), "tags": []string(nil), "extra": json.RawMessage(`{}`)})
+		require.False(t, sameEO2)
+		require.Contains(t, jEO2, `"id":9007199254740992`)
+		_, jEA1, sameEA1 := callR("pushEmptyArr", map[string]any{"model": "chat", "id": int64(9007199254740993), "tags": []string(nil), "extra": json.RawMessage(`[]`)})
+		require.False(t, sameEA1)
+		require.Contains(t, jEA1, `"extra":[1]`)
+		_, jEA2, sameEA2 := callR("pushPopEmptyArr", map[string]any{"model": "chat", "id": int64(9007199254740993), "tags": []string(nil), "extra": json.RawMessage(`[]`)})
+		require.False(t, sameEA2)
+		require.Contains(t, jEA2, `"id":9007199254740992`)
+
+		// Push and fill on expanded non-empty RawMessage array must mark rawState dirty.
+		inPA := map[string]any{"model": "chat", "id": int64(9007199254740993), "tags": []string(nil), "extra": json.RawMessage(`[1,2]`)}
+		_, jPA, samePA := callR("pushExpandedRawArr", inPA)
+		require.False(t, samePA)
+		require.Contains(t, jPA, `"extra":[1,2,3]`)
+		require.Equal(t, `[1,2]`, string(inPA["extra"].(json.RawMessage)))
+
+		inFA := map[string]any{"model": "chat", "id": int64(9007199254740993), "tags": []string(nil), "extra": json.RawMessage(`[1,2]`)}
+		_, jFA, sameFA := callR("fillExpandedRawArr", inFA)
+		require.False(t, sameFA)
+		require.Contains(t, jFA, `"extra":[9,9]`)
+		require.Equal(t, `[1,2]`, string(inFA["extra"].(json.RawMessage)))
+
+		// Same-value fill on a host []string slice must detach Go identity.
+		origList := []string{"a", "b"}
+		inFL := map[string]any{"model": "chat", "id": int64(9007199254740993), "tags": []string(nil), "list": origList}
+		mFL, _, sameFL := callR("fillSameValueList", inFL)
+		require.False(t, sameFL)
+		_, isOrigSlice := mFL["list"].([]string)
+		require.False(t, isOrigSlice, "same-value fill must detach host []string slice")
+
+		// Polymorphic SetProp IC write: promote site to polyIC with two plain shapes,
+		// then write same JS Number onto a materialized host map sharing shape A.
+		polyH, _ := readHdrMod.Hook("polySetID")
+		plainAH, _ := readHdrMod.Hook("makePlainA")
+		plainBH, _ := readHdrMod.Hook("makePlainB")
+		for i := 0; i < 16; i++ {
+			pa, err := readHdrRT.Call(plainAH)
+			require.NoError(t, err)
+			_, err = readHdrRT.Call(polyH, pa)
+			require.NoError(t, err)
+			pb, err := readHdrRT.Call(plainBH)
+			require.NoError(t, err)
+			_, err = readHdrRT.Call(polyH, pb)
+			require.NoError(t, err)
+			readHdrRT.ReleaseCallData()
+		}
+		inPoly := map[string]any{"model": "chat", "id": int64(9007199254740993), "tags": []string(nil), "extra": json.RawMessage(`{"ok":true}`)}
+		_, jPoly, samePoly := callR("polySetID", inPoly)
+		require.False(t, samePoly)
+		require.Contains(t, jPoly, `"id":9007199254740992`)
+		require.Equal(t, int64(9007199254740993), inPoly["id"])
 	})
 }

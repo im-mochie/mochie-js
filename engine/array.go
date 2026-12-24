@@ -302,8 +302,9 @@ func (o *Object) Push(r *Realm, values ...Value) bool {
 			e = r.growValues(e, len(values))
 		}
 		e = append(e, values...)
+		o.markHostDirty()
 		o.setElems(e)
-		o.aux = uint32(len(e))
+		o.setArrayLen(uint32(len(e)))
 		r.bumpEpoch(o)
 		return true
 	}
@@ -320,7 +321,7 @@ func (o *Object) Push(r *Realm, values ...Value) bool {
 // storage writes no pointer word at all. A string keeps its barrier.
 func (o *Object) pushConsts(r *Realm, consts []Value) {
 	e := o.elems()
-	if o.flags&(flagHasLazy|flagShared) != 0 || o.bits&(bitInlineElems|bitLengthReadOnly|bitHasExt) != bitInlineElems ||
+	if o.flags&(flagHasLazy|flagShared|flagHostNode) != 0 || o.bits&(bitInlineElems|bitLengthReadOnly|bitHasExt) != bitInlineElems ||
 		o.class != ClassArray || int(o.aux) != len(e) || !o.IsExtensible() {
 		o.Push(r, consts...)
 		return

@@ -44,17 +44,19 @@ import (
 //
 // Export (ToGo) of a node JavaScript did not modify returns the original Go
 // value, so a map or slice JavaScript only passed through comes back as
-// itself. Writes are not intercepted (the inline caches store into slots
-// directly), so "unmodified" is decided at export, per node: a placeholder
-// is unmodified, and a materialized node is when its own properties still
-// are exactly what materialization made of src, each child container being
-// the same Go value and itself unmodified (hostUnchanged). Anything else
-// exports a snapshot of the node's current JavaScript state, whose
-// unmodified child nodes still export their Go values. An empty container
-// is no node (hostRoot, mapChild, sliceChild make it an ordinary object or
-// array), and a []byte or function child is a new object at each
-// materialization, which hostUnchanged cannot match: its parent exports a
-// snapshot once materialized.
+// itself. Tracked host nodes carry flagHostNode: write paths (interpreter, JIT,
+// polymorphic SetProp, Object.Push, fill, createDataProp, DefineOwnProperty,
+// Delete, and array length mutation) guard on flagHostNode and call
+// markHostDirty() on every successful write (including rewriting the same JS
+// Number), while hostUnchanged also verifies exact child identity, nil-slice
+// provenance, and verbatim RawMessage bytes. Anything else exports a snapshot
+// of the node's current JavaScript state, whose unmodified child nodes still
+// export their Go values. An empty map/slice is no node (hostRoot, mapChild,
+// sliceChild make it an ordinary object or array), whereas nested
+// json.RawMessage objects/arrays (including empty `{}` / `[]`) carry rawState
+// so later mutations mark them dirty. A []byte or function child is a new
+// object at each materialization, which hostUnchanged cannot match: its parent
+// exports a snapshot once materialized.
 
 // hostSentinelKey is the key of every realm's host sentinel shape; like
 // rootKey it is a reserved bit pattern no property key can have.
@@ -661,7 +663,7 @@ func (h *hostHeap) materializeArray(o *Object) bool {
 					s := string(raw)
 					v, err = h.r.fromRawJSONString(s, h)
 					if err == nil {
-						if _, isPlaceholder := unreadRawText(v); !isPlaceholder {
+						if !isRawTracked(v) {
 							if rawSnap == nil {
 								rawSnap = make(map[uint32]string)
 							}
@@ -722,7 +724,16 @@ func (hostConvString) conv(h *hostHeap, v string) (Value, error) {
 
 func (hostConvList) conv(h *hostHeap, v []string) (Value, error) { return h.stringArray(v), nil }
 
-// convCapture converts v and, when v is a non-placeholder json.RawMessage,
+// isRawTracked reports whether v already carries its own immutable raw JSON
+// text copy (an unread placeholder or a nested kindRawState node).
+func isRawTracked(v Value) bool {
+	if _, ok := unreadRawText(v); ok {
+		return true
+	}
+	return v.IsObject() && v.AsObject().flags&flagHostNode != 0 && v.AsObject().pkind == kindRawState
+}
+
+// convCapture converts v and, when v is a non-tracked json.RawMessage,
 // records its single copied JSON string (or "" for nil) in *snap under k.
 func convCapture[V any, C hostConv[V]](h *hostHeap, c C, k string, v V, snap *map[string]string) (Value, error) {
 	if raw, ok := any(v).(json.RawMessage); ok {
@@ -735,13 +746,11 @@ func convCapture[V any, C hostConv[V]](h *hostHeap, c C, k string, v V, snap *ma
 		}
 		s := string(raw)
 		val, err := h.r.fromRawJSONString(s, h)
-		if err == nil {
-			if _, isPlaceholder := unreadRawText(val); !isPlaceholder {
-				if *snap == nil {
-					*snap = make(map[string]string)
-				}
-				(*snap)[k] = s
+		if err == nil && !isRawTracked(val) {
+			if *snap == nil {
+				*snap = make(map[string]string)
 			}
+			(*snap)[k] = s
 		}
 		return val, err
 	}
@@ -1131,10 +1140,28 @@ func hostRawMatches(v Value, x json.RawMessage, snap string, hasSnap bool) bool 
 		if x == nil {
 			return snap == "" && v.IsNull()
 		}
-		if snap == "" {
+		if snap == "" || !bytes.Equal(rawBytes(rawText(snap)), x) {
 			return false
 		}
-		return bytes.Equal(rawBytes(rawText(snap)), x)
+		i := jsonSkipSpace(snap, 0)
+		if i >= len(snap) {
+			return false
+		}
+		switch snap[i] {
+		case '{', '[':
+			n, ok := jsonCheck(snap, i)
+			return ok && n == 0 && hostContainerMatches(v, nil, 0, false, snap[i] == '[')
+		case 'n':
+			return v.IsNull()
+		case 't':
+			return v == Bool(true)
+		case 'f':
+			return v == Bool(false)
+		case '"':
+			return v.IsString()
+		default:
+			return v.IsNumber()
+		}
 	}
 	return false
 }

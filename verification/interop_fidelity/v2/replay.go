@@ -454,7 +454,13 @@ func main() {
 		origTags := tagsKind(input, "tags")
 		origRaw := "ABSENT"
 		if hasRaw {
-			origRaw = string(rawBuf)
+			if ev, exists := input["extra"]; exists {
+				if rm, ok := ev.(json.RawMessage); ok {
+					origRaw = string(rm)
+				} else {
+					origRaw = fmt.Sprintf("UNEXPECTED(%T:%v)", ev, ev)
+				}
+			}
 		}
 		origUnchanged := origModel == exp.OrigModel &&
 			origIDStr == exp.OrigID &&

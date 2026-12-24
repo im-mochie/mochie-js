@@ -3,6 +3,7 @@ package tests
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -61,6 +62,7 @@ func TestRawJSONArguments(t *testing.T) {
 	g, err := rt.ToGo(arg)
 	require.NoError(t, err)
 	m := g.(map[string]any)
+	assert.Equal(t, reflect.ValueOf(ctx).Pointer(), reflect.ValueOf(m).Pointer())
 	assert.Equal(t, body, m["body"])
 	assert.Equal(t, ctx["task"], m["task"])
 	rt.ReleaseCallData()
