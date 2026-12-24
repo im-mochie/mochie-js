@@ -19,8 +19,10 @@ verifiers:
 rules:
   - name: host-budgets
     match:
-      - "runtime.go"
-      - "engine/hostconv.go"
+      - "*.go"
+      - "engine/**"
+      - "go.mod"
+      - "go.sum"
       - "tests/host_budget_test.go"
       - "verification/host_budgets/**"
     verifiers:

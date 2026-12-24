@@ -69,8 +69,15 @@ type twoFieldStruct struct {
 	A string
 	B int
 }
+type hiddenPayload struct {
+	Body string
+}
+type embeddedEnvelope struct {
+	hiddenPayload
+}
 
 const helperJS = `
+export function pair(x) { return [x, x]; }
 export function makeFn() { return function() {}; }
 export function makeSym() { return Symbol("s"); }
 export function makeToJSONUndef() { return { toJSON() { return undefined; } }; }
@@ -200,6 +207,38 @@ func makeNodeValue(rt *moejs.Runtime, mod *moejs.Module, source string) moejs.Va
 		return v
 	case "go_struct_two_fields":
 		v, err := rt.FromGo(twoFieldStruct{A: "x", B: 1})
+		must(err)
+		return v
+	case "go_nested_struct_two_fields":
+		v, err := rt.FromGo(map[string]any{"s": twoFieldStruct{A: "x", B: 1}})
+		must(err)
+		return v
+	case "go_nested_named_map_kv":
+		v, err := rt.FromGo(map[string]any{"m": namedKVMap{"a": "b"}})
+		must(err)
+		return v
+	case "go_nested_ptr_struct":
+		v, err := rt.FromGo(map[string]any{"p": &twoFieldStruct{A: "x", B: 1}})
+		must(err)
+		return v
+	case "go_nested_int_slice":
+		v, err := rt.FromGo(map[string]any{"n": []int{10, 20}})
+		must(err)
+		return v
+	case "go_nested_str_array":
+		v, err := rt.FromGo(map[string]any{"a": [2]string{"x", "y"}})
+		must(err)
+		return v
+	case "go_nested_embedded_struct":
+		v, err := rt.FromGo(map[string]any{"e": embeddedEnvelope{hiddenPayload{Body: "ok"}}})
+		must(err)
+		return v
+	case "js_shared_host_map":
+		h, err := mod.Hook("pair")
+		must(err)
+		x, err := rt.FromGo(map[string]any{"a": "b"})
+		must(err)
+		v, err := rt.Call(h, x)
 		must(err)
 		return v
 	case "go_typed_list_two":

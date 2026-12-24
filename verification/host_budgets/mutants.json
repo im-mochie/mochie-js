@@ -48,6 +48,38 @@
       "new": "\tcase map[string]string:\n\t\tif err := st.charge(r, 8); err != nil {\n\t\t\treturn err\n\t\t}\n\t\tif len(x) == 0 {\n\t\t\treturn nil\n\t\t}\n\t\tk := hostVisitKey{ptr: reflect.ValueOf(x).Pointer(), kind: reflect.Map, typ: reflect.TypeFor[map[string]string]()}",
       "witness_case": "B03_go_str_map_kv_max2",
       "diff_field": "limitErr"
+    },
+    {
+      "id": "m07_reflect_map_key_node",
+      "file": "engine/hostconv.go",
+      "old": "\t\t\tif err := st.chargeBytes(r, keyBytes); err != nil {\n\t\t\t\treturn err\n\t\t\t}\n\t\t\tif err := st.charge(r, 8); err != nil {\n\t\t\t\treturn err\n\t\t\t}\n\t\t\tif err := st.chargeReflectContents(r, iter.Value(), depth+1, seen); err != nil {",
+      "new": "\t\t\tif err := st.charge(r, keyBytes); err != nil {\n\t\t\t\treturn err\n\t\t\t}\n\t\t\tif err := st.charge(r, 8); err != nil {\n\t\t\t\treturn err\n\t\t\t}\n\t\t\tif err := st.chargeReflectContents(r, iter.Value(), depth+1, seen); err != nil {",
+      "witness_case": "S_go_nested_named_map_kv_max3",
+      "diff_field": "limitErr"
+    },
+    {
+      "id": "m08_reflect_struct_double_charge",
+      "file": "engine/hostconv.go",
+      "old": "\tcase reflect.Struct:\n\t\tt := rv.Type()",
+      "new": "\tcase reflect.Struct:\n\t\tif err := st.charge(r, 8); err != nil {\n\t\t\treturn err\n\t\t}\n\t\tt := rv.Type()",
+      "witness_case": "S_go_nested_struct_two_fields_max4",
+      "diff_field": "limitErr"
+    },
+    {
+      "id": "m09_skip_unexported_embedded",
+      "file": "engine/hostconv.go",
+      "old": "\t\t\tif !f.IsExported() {\n\t\t\t\tif f.Anonymous {",
+      "new": "\t\t\tif !f.IsExported() {\n\t\t\t\tif false && f.Anonymous {",
+      "witness_case": "S_go_nested_embedded_struct_max2",
+      "diff_field": "limitErr"
+    },
+    {
+      "id": "m10_skip_js_shared_host_dedup",
+      "file": "engine/hostconv.go",
+      "old": "\t\t\tif st != nil {\n\t\t\t\tst.add(o, src)\n\t\t\t}\n\t\t\treturn src, nil // unmodified: the Go value it was converted from",
+      "new": "\t\t\tif false && st != nil {\n\t\t\t\tst.add(o, src)\n\t\t\t}\n\t\t\treturn src, nil // unmodified: the Go value it was converted from",
+      "witness_case": "S_js_shared_host_map_max4",
+      "diff_field": "limitErr"
     }
   ]
 }

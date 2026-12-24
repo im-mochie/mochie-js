@@ -479,7 +479,14 @@ export function makeQuote() { return "\""; }
 			A string
 			B int
 		}
+		type hiddenPayload struct {
+			Body string
+		}
+		type embeddedEnvelope struct {
+			hiddenPayload
+		}
 		mod, err := moejs.Compile("nodes_budget.js", `
+export function pair(x) { return [x, x]; }
 export function makeDictKV() {
   const o = { a: "b", drop: 1 };
   delete o.drop;
@@ -521,6 +528,21 @@ export function makeCyclicMap() {
 			{"go_str_map_kv", 2, func(rt *moejs.Runtime) moejs.Value { v, err := rt.FromGo(map[string]string{"a": "b"}); require.NoError(t, err); return v }},
 			{"go_named_map_kv", 2, func(rt *moejs.Runtime) moejs.Value { v, err := rt.FromGo(namedMap{"a": "b"}); require.NoError(t, err); return v }},
 			{"go_struct_two_fields", 3, func(rt *moejs.Runtime) moejs.Value { v, err := rt.FromGo(twoField{A: "x", B: 1}); require.NoError(t, err); return v }},
+			{"go_nested_struct_two_fields", 4, func(rt *moejs.Runtime) moejs.Value { v, err := rt.FromGo(map[string]any{"s": twoField{A: "x", B: 1}}); require.NoError(t, err); return v }},
+			{"go_nested_named_map_kv", 3, func(rt *moejs.Runtime) moejs.Value { v, err := rt.FromGo(map[string]any{"m": namedMap{"a": "b"}}); require.NoError(t, err); return v }},
+			{"go_nested_ptr_struct", 4, func(rt *moejs.Runtime) moejs.Value { v, err := rt.FromGo(map[string]any{"p": &twoField{A: "x", B: 1}}); require.NoError(t, err); return v }},
+			{"go_nested_int_slice", 4, func(rt *moejs.Runtime) moejs.Value { v, err := rt.FromGo(map[string]any{"n": []int{10, 20}}); require.NoError(t, err); return v }},
+			{"go_nested_str_array", 4, func(rt *moejs.Runtime) moejs.Value { v, err := rt.FromGo(map[string]any{"a": [2]string{"x", "y"}}); require.NoError(t, err); return v }},
+			{"go_nested_embedded_struct", 3, func(rt *moejs.Runtime) moejs.Value { v, err := rt.FromGo(map[string]any{"e": embeddedEnvelope{hiddenPayload{Body: "ok"}}}); require.NoError(t, err); return v }},
+			{"js_shared_host_map", 4, func(rt *moejs.Runtime) moejs.Value {
+				h, err := mod.Hook("pair")
+				require.NoError(t, err)
+				x, err := rt.FromGo(map[string]any{"a": "b"})
+				require.NoError(t, err)
+				v, err := rt.Call(h, x)
+				require.NoError(t, err)
+				return v
+			}},
 			{"go_typed_list_two", 4, func(rt *moejs.Runtime) moejs.Value { v, err := rt.FromGo(map[string][]string{"a": {"x", "y"}}); require.NoError(t, err); return v }},
 			{"go_typed_list_nil", 2, func(rt *moejs.Runtime) moejs.Value { v, err := rt.FromGo(map[string][]string{"a": nil}); require.NoError(t, err); return v }},
 			{"go_shared_arr", 5, func(rt *moejs.Runtime) moejs.Value {
@@ -588,5 +610,14 @@ export function makeCyclicMap() {
 				rt.ReleaseCallData()
 			}
 		}
+
+		// Oversized exported field promoted from an unexported embedded struct must respect MaxOutputBytes.
+		brt := moejs.NewRuntime(moejs.Options{MaxOutputBytes: 64})
+		require.NoError(t, brt.Load(mod))
+		envVal, err := brt.FromGo(map[string]any{"e": embeddedEnvelope{hiddenPayload{Body: strings.Repeat("b", 4096)}}})
+		require.NoError(t, err)
+		_, err = brt.ToGo(envVal)
+		require.ErrorIs(t, err, moejs.ErrOutputLimit)
+		brt.ReleaseCallData()
 	})
 }

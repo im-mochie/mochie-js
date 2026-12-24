@@ -36,6 +36,13 @@ flowchart TD
 | `["",""]` | Go & JS | 3 | ERR | ALLOW | ALLOW |
 | `{"a":[],"b":{}}` | Go dynamic map | 3 | ERR | ALLOW | ALLOW |
 | `struct{A,B}` | Go exported struct | 3 | ERR | ALLOW | ALLOW |
+| `{"s":struct{A,B}}` | Nested reflected struct | 4 | ERR | ALLOW | ALLOW |
+| `{"m":namedMap{"a":"b"}}` | Nested reflected named map | 3 | ERR | ALLOW | ALLOW |
+| `{"p":&struct{A,B}}` | Nested reflected struct pointer | 4 | ERR | ALLOW | ALLOW |
+| `{"n":[10,20]}` | Nested reflected `[]int` | 4 | ERR | ALLOW | ALLOW |
+| `{"a":["x","y"]}` | Nested reflected `[2]string` | 4 | ERR | ALLOW | ALLOW |
+| `{"e":Envelope{hiddenPayload{Body:"ok"}}}` | Nested unexported embedded struct | 3 | ERR | ALLOW | ALLOW |
+| `[x, x]` (`x=FromGo({"a":"b"})`) | Shared host node inside JS array | 4 | ERR | ALLOW | ALLOW |
 | `map[string][]string{"a":{"x","y"}}` | Go typed list | 4 | ERR | ALLOW | ALLOW |
 | `map[string][]string{"a":nil}` | Go typed nil list | 2 | ERR | ALLOW | ALLOW |
 | `[s, s]` (`s=[1,2]`) | Go & JS shared array | 5 | ERR | ALLOW | ALLOW |

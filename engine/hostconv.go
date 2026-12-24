@@ -768,7 +768,27 @@ func (st *toGoState) chargeReflectContents(r *Realm, rv reflect.Value, depth int
 	case reflect.Struct:
 		t := rv.Type()
 		for i := range rv.NumField() {
-			if !t.Field(i).IsExported() {
+			f := t.Field(i)
+			if !f.IsExported() {
+				if f.Anonymous {
+					fv := rv.Field(i)
+					if fv.Kind() == reflect.Struct {
+						if err := st.chargeReflectContents(r, fv, depth, seen); err != nil {
+							return err
+						}
+					} else if fv.Kind() == reflect.Pointer && !fv.IsNil() && fv.Elem().Kind() == reflect.Struct {
+						k := hostVisitKey{ptr: fv.Pointer(), kind: reflect.Pointer, typ: fv.Type()}
+						if _, dup := seen[k]; !dup {
+							seen[k] = struct{}{}
+							if depth >= MaxToGoDepth {
+								return r.tooDeep("Nesting is too deep to export to Go (more than %d levels)")
+							}
+							if err := st.chargeReflectContents(r, fv.Elem(), depth, seen); err != nil {
+								return err
+							}
+						}
+					}
+				}
 				continue
 			}
 			if depth >= MaxToGoDepth {
@@ -860,6 +880,11 @@ func (r *Realm) toGo(v Value, st *toGoState) (any, error) {
 		return nil, err
 	}
 	o := v.AsObject()
+	if st != nil {
+		if prev, ok := st.lookup(o); ok {
+			return prev, nil
+		}
+	}
 	if o.flags&flagHostNode != 0 {
 		if src, ok := o.HostValue(); ok {
 			if st != nil && (st.maxNodes > 0 || st.maxBytes > 0) {
@@ -870,6 +895,9 @@ func (r *Realm) toGo(v Value, st *toGoState) (any, error) {
 				} else if err := st.chargeHostContents(r, src, st.depth, make(map[hostVisitKey]struct{})); err != nil {
 					return nil, err
 				}
+			}
+			if st != nil {
+				st.add(o, src)
 			}
 			return src, nil // unmodified: the Go value it was converted from
 		}

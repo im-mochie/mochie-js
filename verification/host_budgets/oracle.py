@@ -59,28 +59,88 @@ def parse_args(argv: list[str]) -> dict[str, Any]:
     return opts
 
 
+def _build_shape_graph(shape: str) -> Any:
+    """Construct a concrete Python graph representing the shape under test."""
+    if shape == "scalar_int":
+        return 1
+    if shape == "empty_arr":
+        return []
+    if shape == "empty_obj":
+        return {}
+    if shape == "two_empty_arrays":
+        return [[], []]
+    if shape == "two_empty_strings":
+        return ["", ""]
+    if shape == "map_one_kv":
+        return {"a": "b"}
+    if shape == "map_two_kv":
+        return {"a": 1, "b": 2}
+    if shape == "map_empty_children":
+        return {"a": [], "b": {}}
+    if shape == "shared_two_elem_arr":
+        s = [1, 2]
+        return [s, s]
+    if shape == "cyclic_map_one_bool":
+        m: dict[str, Any] = {"ok": True}
+        m["self"] = m
+        return m
+    if shape == "cyclic_slice_self":
+        s: list[Any] = []
+        s.append(s)
+        return s
+    if shape == "struct_two_fields":
+        return {"A": "x", "B": 1}
+    if shape == "nested_struct_two_fields":
+        return {"s": {"A": "x", "B": 1}}
+    if shape == "nested_named_map_kv":
+        return {"m": {"a": "b"}}
+    if shape == "nested_ptr_struct":
+        return {"p": {"A": "x", "B": 1}}
+    if shape == "nested_int_slice":
+        return {"n": [10, 20]}
+    if shape == "nested_str_array":
+        return {"a": ["x", "y"]}
+    if shape == "nested_embedded_struct":
+        return {"e": {"Body": "ok"}}
+    if shape == "shared_host_map":
+        x = {"a": "b"}
+        return [x, x]
+    if shape == "typed_list_two_items":
+        return {"a": ["x", "y"]}
+    if shape == "typed_list_nil":
+        return {"a": None}
+    raise ValueError(f"Unknown shape: {shape!r}")
+
+
+def _traverse_nodes(val: Any, seen: set[int]) -> int:
+    """Count nodes directly from the graph: every value slot = 1, keys = 0, seen = 1 no recurse."""
+    if isinstance(val, (dict, list)):
+        oid = id(val)
+        if oid in seen:
+            return 1
+        seen.add(oid)
+        total = 1
+        children = val.values() if isinstance(val, dict) else val
+        for child in children:
+            total += _traverse_nodes(child, seen)
+        return total
+    return 1
+
+
 def count_graph_nodes(shape: str) -> tuple[int, int, int, int]:
-    """Return (kind_id, direct_children, descendant_nodes, total_nodes) independently."""
-    table = {
-        "scalar_int": (0, 0, 0),
-        "empty_arr": (1, 0, 0),
-        "empty_obj": (1, 0, 0),
-        "two_empty_arrays": (3, 2, 2),      # root(1) + [](1) + [](1) = 3
-        "two_empty_strings": (3, 2, 2),     # root(1) + ""(1) + ""(1) = 3
-        "map_one_kv": (2, 1, 1),            # root(1) + "b"(1) = 2 (key "a" = 0 nodes!)
-        "map_two_kv": (2, 2, 2),            # root(1) + 1(1) + 2(1) = 3
-        "map_empty_children": (2, 2, 2),    # root(1) + [](1) + {}(1) = 3
-        "shared_two_elem_arr": (3, 2, 4),   # root(1) + [1,2](3) + seen_ref(1) = 5
-        "cyclic_map_one_bool": (2, 2, 2),   # root(1) + true(1) + self_ref(1) = 3
-        "cyclic_slice_self": (3, 1, 1),     # root(1) + self_ref(1) = 2
-        "struct_two_fields": (2, 2, 2),     # root(1) + f1(1) + f2(1) = 3
-        "typed_list_two_items": (2, 1, 3),  # root(1) + slice(1) + "x"(1) + "y"(1) = 4
-        "typed_list_nil": (2, 1, 1),        # root(1) + nil(1) = 2
-    }
-    if shape not in table:
-        raise ValueError(f"Unknown shape: {shape!r}")
-    k, cc, cn = table[shape]
-    return k, cc, cn, 1 + cn
+    """Return (kind_id, direct_children, descendant_nodes, total_nodes) derived from graph traversal."""
+    root = _build_shape_graph(shape)
+    total = _traverse_nodes(root, set())
+    if isinstance(root, dict):
+        kind_id = 1 if len(root) == 0 else 2
+        cc = len(root)
+    elif isinstance(root, list):
+        kind_id = 1 if len(root) == 0 else 3
+        cc = len(root)
+    else:
+        kind_id = 0
+        cc = 0
+    return kind_id, cc, total - 1, total
 
 
 def eval_append(inp: dict[str, Any]) -> dict[str, Any]:
@@ -194,6 +254,13 @@ def build_vectors() -> list[list[dict[str, Any]]]:
         ("go_two_strings", "two_empty_strings", 3),
         ("go_map_empty_children", "map_empty_children", 3),
         ("go_struct_two_fields", "struct_two_fields", 3),
+        ("go_nested_struct_two_fields", "nested_struct_two_fields", 4),
+        ("go_nested_named_map_kv", "nested_named_map_kv", 3),
+        ("go_nested_ptr_struct", "nested_ptr_struct", 4),
+        ("go_nested_int_slice", "nested_int_slice", 4),
+        ("go_nested_str_array", "nested_str_array", 4),
+        ("go_nested_embedded_struct", "nested_embedded_struct", 3),
+        ("js_shared_host_map", "shared_host_map", 4),
         ("go_typed_list_two", "typed_list_two_items", 4),
         ("go_typed_list_nil", "typed_list_nil", 2),
         ("js_shared_arr", "shared_two_elem_arr", 5),

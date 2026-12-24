@@ -145,6 +145,16 @@ def main() -> int:
         st, rep, detail = run_replay(target_repo, d / "vectors.json", d / "vectors.json.sha256")
         if st != "PASS" or rep is None or {r["case"] for r in rep.get("results", [])} != want_ids:
             raise RuntimeError(f"REPLAY_FAILED: status={st} detail={detail}")
+        gt = subprocess.run(
+            ["go", "test", "-count=1", "./tests", "-run", "^TestHostBudgetsAndCancelIsolation$"],
+            cwd=target_repo,
+            env={**os.environ, "GOWORK": "off"},
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        if gt.returncode != 0:
+            raise RuntimeError(f"GO_TEST_FAILED:\n{gt.stdout}\n{gt.stderr}")
         mut = run_mutants(target_repo, d, want_ids)
         out = {
             "schema": "mochie-js.host_budgets.v1.verify",
