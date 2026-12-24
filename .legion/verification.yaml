@@ -16,6 +16,13 @@ verifiers:
     timeout_sec: 600
     spec_version: "host-budgets-v1.0"
     replay_target: REAL_IMPL
+  request-body-proxy:
+    repo: "."
+    runner: local
+    command: "python3 -B verification/request_body_proxy/verify.py"
+    timeout_sec: 600
+    spec_version: "request-body-proxy-v1.0"
+    replay_target: REAL_IMPL
 rules:
   - name: host-budgets
     match:
@@ -27,3 +34,9 @@ rules:
       - "verification/host_budgets/**"
     verifiers:
       - host-budgets
+  - name: request-body-proxy
+    match:
+      - "webapi/**"
+      - "verification/request_body_proxy/**"
+    verifiers:
+      - request-body-proxy
