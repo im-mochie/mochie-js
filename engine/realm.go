@@ -295,11 +295,9 @@ type realmLazy struct {
 	shapes    *lazyShapes    // arguments objects' shapes and the for-in key cache
 	sites     *siteTable     // the array literal sites (allocsite.go)
 	poly      *polyTable     // the polymorphic property sites (icpoly.go)
-	keyMisses      uint16         // keys rememberKey saw before keys exists (propkey.go)
-	memoCount      uint16         // operations the memos would take before memos exists (memo.go)
-	descEpoch      uint32         // lacksDescFields' answer: protoEpoch+1 when positive (builtin_object.go)
-	maxOutputBytes int64          // host output byte budget for AppendJSON/ToGo (0 = unlimited)
-	maxToGoNodes   int            // host export node budget for ToGo (0 = unlimited)
+	keyMisses uint16         // keys rememberKey saw before keys exists (propkey.go)
+	memoCount uint16         // operations the memos would take before memos exists (memo.go)
+	descEpoch uint32         // lacksDescFields' answer: protoEpoch+1 when positive (builtin_object.go)
 }
 
 // lazyState returns the realm's rarely used state, creating it on first use.
@@ -327,6 +325,8 @@ type lazyShapes struct {
 	// globalRebuilds counts the shape-mode rebuilds of the global object
 	// (removeNamed), kept off its aux (Object.aux).
 	globalRebuilds uint8
+	maxOutputBytes int64 // host output byte budget for AppendJSON/ToGo (0 = unlimited)
+	maxToGoNodes   int   // host export node budget for ToGo (0 = unlimited)
 }
 
 // shapeState returns the realm's lazyShapes, creating them on first use.
@@ -367,34 +367,34 @@ func NewRealmWith(opts RealmOptions) *Realm {
 
 // MaxOutputBytes returns the configured host output byte limit (0 = none).
 func (r *Realm) MaxOutputBytes() int64 {
-	if r.lazy == nil {
+	if r.lazy == nil || r.lazy.shapes == nil {
 		return 0
 	}
-	return r.lazy.maxOutputBytes
+	return r.lazy.shapes.maxOutputBytes
 }
 
 // SetMaxOutputBytes sets the host output byte limit (0 or negative disables it).
 func (r *Realm) SetMaxOutputBytes(n int64) {
-	if n <= 0 && r.lazy == nil {
+	if n <= 0 && (r.lazy == nil || r.lazy.shapes == nil) {
 		return
 	}
-	r.lazyState().maxOutputBytes = max(n, 0)
+	r.shapeState().maxOutputBytes = max(n, 0)
 }
 
 // MaxToGoNodes returns the configured ToGo node limit (0 = none).
 func (r *Realm) MaxToGoNodes() int {
-	if r.lazy == nil {
+	if r.lazy == nil || r.lazy.shapes == nil {
 		return 0
 	}
-	return r.lazy.maxToGoNodes
+	return r.lazy.shapes.maxToGoNodes
 }
 
 // SetMaxToGoNodes sets the ToGo node limit (0 or negative disables it).
 func (r *Realm) SetMaxToGoNodes(n int) {
-	if n <= 0 && r.lazy == nil {
+	if n <= 0 && (r.lazy == nil || r.lazy.shapes == nil) {
 		return
 	}
-	r.lazyState().maxToGoNodes = max(n, 0)
+	r.shapeState().maxToGoNodes = max(n, 0)
 }
 
 // HasSharedIntrinsics reports whether the realm uses the shared frozen

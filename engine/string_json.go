@@ -553,7 +553,7 @@ func (r *Realm) AppendJSONWith(dst []byte, v Value, opts JSONOptions) ([]byte, b
 
 func (r *Realm) appendJSON(dst []byte, v Value, strict bool) ([]byte, bool, error) {
 	maxBytes := r.MaxOutputBytes()
-	js := jsonStringifier{r: r, raw: true, strict: strict, maxBytes: maxBytes}
+	js := jsonStringifier{r: r, raw: true, strict: strict}
 	hint := max(256, int(r.jsonSizeHint)+int(r.jsonSizeHint)/8)
 	if maxBytes > 0 && int64(hint) > maxBytes {
 		hint = int(maxBytes)

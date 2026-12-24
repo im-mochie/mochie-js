@@ -1161,9 +1161,8 @@ type jsonStringifier struct {
 	depth   int
 	shallow [16]*Object
 	deeper  []*Object
-	deep     map[*Object]struct{} // the stack past jsonScanDepth, for the cycle check
-	work     int
-	maxBytes int64 // host output limit for AppendJSON (0 = unlimited)
+	deep    map[*Object]struct{} // the stack past jsonScanDepth, for the cycle check
+	work    int
 }
 
 // setPropertyList implements the replacer-array branch of JSON.stringify.
@@ -1285,8 +1284,10 @@ func (js *jsonStringifier) write(v Value) (bool, error) {
 	if err := js.tick(); err != nil {
 		return false, err
 	}
-	if js.maxBytes > 0 && int64(len(js.sb.b)) > js.maxBytes {
-		return false, js.r.outputLimitError("JSON output exceeds byte limit (%d)", js.maxBytes)
+	if js.raw {
+		if maxBytes := js.r.MaxOutputBytes(); maxBytes > 0 && int64(len(js.sb.b)) > maxBytes {
+			return false, js.r.outputLimitError("JSON output exceeds byte limit (%d)", maxBytes)
+		}
 	}
 	switch v.Type() {
 	case TypeNull:
