@@ -1128,6 +1128,27 @@ func (e *env) bufferIndexOf(this engine.Value, args []engine.Value, forward bool
 	if len(b) == 0 || o < 0 || (forward && int(o)+len(needle) > len(b)) || len(needle) > len(b) {
 		return engine.IntValue(-1), nil
 	}
+	if val.IsString() && enc == encUTF16LE {
+		if forward {
+			for i := int(o) &^ 1; i+len(needle) <= len(b); i += 2 {
+				if bytes.Equal(b[i:i+len(needle)], needle) {
+					return engine.IntValue(i), nil
+				}
+			}
+			return engine.IntValue(-1), nil
+		}
+		end := min(int(o)+len(needle), len(b))
+		i := end - len(needle)
+		if i&1 != 0 {
+			i--
+		}
+		for ; i >= 0; i -= 2 {
+			if bytes.Equal(b[i:i+len(needle)], needle) {
+				return engine.IntValue(i), nil
+			}
+		}
+		return engine.IntValue(-1), nil
+	}
 	if forward {
 		i := bytes.Index(b[o:], needle)
 		if i < 0 {

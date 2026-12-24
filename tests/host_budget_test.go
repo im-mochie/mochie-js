@@ -1,0 +1,154 @@
+package tests
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/MoeForge/moejs"
+	"github.com/stretchr/testify/require"
+)
+
+func TestHostBudgetsAndCancelIsolation(t *testing.T) {
+	t.Run("CancellationStressIsolation", func(t *testing.T) {
+		mod, err := moejs.Compile("budget.js", `
+export function spinForever() {
+  while (true) {}
+}
+export function selectModel(model) {
+  return model === "chat" ? "chat-v2" : model;
+}
+`)
+		require.NoError(t, err)
+		spinHook, err := mod.Hook("spinForever")
+		require.NoError(t, err)
+		selHook, err := mod.Hook("selectModel")
+		require.NoError(t, err)
+
+		rt := moejs.NewRuntime(moejs.Options{MemoryLimit: 4 << 20})
+		require.NoError(t, rt.Load(mod))
+
+		for i := range 25 {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Millisecond)
+			err := rt.RunContext(ctx, func(rt *moejs.Runtime) error {
+				_, err := rt.Call(spinHook)
+				return err
+			})
+			cancel()
+			var ie *moejs.InterruptedError
+			require.True(t, errors.As(err, &ie), "iteration %d: expected InterruptedError, got %v", i, err)
+
+			// Calling again before ResetAfterCancel must remain interrupted (fail-closed).
+			_, err = rt.Call(selHook, moejs.String("chat"))
+			require.True(t, errors.As(err, &ie), "iteration %d: pending interrupt must remain until cleared", i)
+
+			rt.ResetAfterCancel()
+
+			// Next clean request must succeed without poisoning.
+			out, err := rt.Call(selHook, moejs.String("chat"))
+			require.NoError(t, err, "iteration %d", i)
+			got, err := rt.ToGo(out)
+			require.NoError(t, err)
+			require.Equal(t, "chat-v2", got)
+			rt.ReleaseCallData()
+		}
+	})
+
+	t.Run("OutputAndNodeBudgets", func(t *testing.T) {
+		mod, err := moejs.Compile("outputs.js", `
+export function bigString(n) { return "x".repeat(n); }
+export function bigArray(n) {
+  const a = [];
+  for (let i = 0; i < n; i++) a.push(i);
+  return a;
+}
+export function smallObj() { return { model: "chat-v2", ok: true }; }
+`)
+		require.NoError(t, err)
+		rt := moejs.NewRuntime(moejs.Options{
+			MaxOutputBytes: 512,
+			MaxToGoNodes:   32,
+		})
+		require.NoError(t, rt.Load(mod))
+
+		strHook, _ := mod.Hook("bigString")
+		arrHook, _ := mod.Hook("bigArray")
+		okHook, _ := mod.Hook("smallObj")
+
+		v, err := rt.Call(strHook, moejs.Int(2048))
+		require.NoError(t, err)
+		_, err = rt.ToGo(v)
+		require.ErrorIs(t, err, moejs.ErrOutputLimit)
+		_, err = rt.AppendJSON(nil, v)
+		require.ErrorIs(t, err, moejs.ErrOutputLimit)
+
+		a, err := rt.Call(arrHook, moejs.Int(64))
+		require.NoError(t, err)
+		_, err = rt.ToGo(a)
+		require.ErrorIs(t, err, moejs.ErrOutputLimit)
+
+		small, err := rt.Call(okHook)
+		require.NoError(t, err)
+		g, err := rt.ToGo(small)
+		require.NoError(t, err)
+		require.Equal(t, map[string]any{"model": "chat-v2", "ok": true}, g)
+		b, err := rt.AppendJSON(nil, small)
+		require.NoError(t, err)
+		require.Equal(t, `{"model":"chat-v2","ok":true}`, string(b))
+		rt.ReleaseCallData()
+	})
+
+	t.Run("MemoryLimitRecovery", func(t *testing.T) {
+		mod, err := moejs.Compile("mem.js", `
+export function allocBomb() {
+  const arr = [];
+  while (true) arr.push("x".repeat(65536));
+}
+export function ping() { return "ok"; }
+`)
+		require.NoError(t, err)
+		rt := moejs.NewRuntime(moejs.Options{MemoryLimit: 2 << 20})
+		require.NoError(t, rt.Load(mod))
+
+		bomb, _ := mod.Hook("allocBomb")
+		ping, _ := mod.Hook("ping")
+
+		_, err = rt.Call(bomb)
+		require.ErrorIs(t, err, moejs.ErrMemoryLimit)
+
+		rt.ResetAfterCancel()
+		out, err := rt.Call(ping)
+		require.NoError(t, err)
+		g, err := rt.ToGo(out)
+		require.NoError(t, err)
+		require.Equal(t, "ok", g)
+		rt.ReleaseCallData()
+	})
+
+	t.Run("ModuleStatePersistsAcrossReset", func(t *testing.T) {
+		// Documented contract: ResetAfterCancel does NOT reset module globals;
+		// strict multi-tenant isolation requires a fresh Runtime per task.
+		mod, err := moejs.Compile("state.js", `
+let count = 0;
+export function bump() { return ++count; }
+`)
+		require.NoError(t, err)
+		rt1 := moejs.NewRuntime(moejs.Options{})
+		require.NoError(t, rt1.Load(mod))
+		bump, _ := mod.Hook("bump")
+		v1, err := rt1.Call(bump)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), func() any { g, _ := rt1.ToGo(v1); return g }())
+		rt1.ResetAfterCancel()
+		v2, err := rt1.Call(bump)
+		require.NoError(t, err)
+		require.Equal(t, int64(2), func() any { g, _ := rt1.ToGo(v2); return g }())
+
+		rt2 := moejs.NewRuntime(moejs.Options{})
+		require.NoError(t, rt2.Load(mod))
+		v3, err := rt2.Call(bump)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), func() any { g, _ := rt2.ToGo(v3); return g }())
+	})
+}

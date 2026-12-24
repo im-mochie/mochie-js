@@ -26,6 +26,18 @@ const MaxToGoDepth = 10000
 // value, and the value ToGoStrict exports.
 var ErrTooDeep = errors.New("nesting is too deep")
 
+// ErrOutputLimit is wrapped by the RangeError returned when AppendJSON,
+// AppendJSONWith, or ToGoStrict exceeds RealmOptions.MaxOutputBytes or
+// RealmOptions.MaxToGoNodes.
+var ErrOutputLimit = errors.New("output exceeds configured limit")
+
+// outputLimitError returns a RangeError wrapping ErrOutputLimit.
+func (r *Realm) outputLimitError(format string, args ...any) error {
+	o := r.NewError(KindRangeError, format, args...)
+	o.ErrorData().hostErr = ErrOutputLimit
+	return &Exception{Value: ObjectValue(o)}
+}
+
 // tooDeep returns the RangeError of a value nested deeper than
 // MaxToGoDepth, whose message is format with the limit, wrapping
 // ErrTooDeep.
@@ -360,6 +372,9 @@ func hostShapeFor[V any](hh *hostHeap, h uint64, named []hostPair[V]) *hostShape
 func jsonNumberValue(n json.Number) (Value, error) {
 	s := n.String()
 	if i, err := strconv.ParseInt(s, 10, 64); err == nil {
+		if i == 0 && strings.HasPrefix(s, "-") {
+			return NumberValue(math.Copysign(0, -1)), nil
+		}
 		return Int64Value(i), nil
 	}
 	f, err := strconv.ParseFloat(s, 64)
@@ -393,11 +408,12 @@ func jsonNumberValue(n json.Number) (Value, error) {
 // Getters and traps that throw yield nil; use ToGoStrict to observe the
 // error.
 func (r *Realm) ToGo(v Value) any {
-	if !v.IsObject() {
+	maxNodes, maxBytes := r.MaxToGoNodes(), r.MaxOutputBytes()
+	if !v.IsObject() && maxNodes == 0 && maxBytes == 0 {
 		out, _ := r.toGo(v, nil) // a primitive needs no state
 		return out
 	}
-	var st toGoState
+	st := toGoState{maxNodes: maxNodes, maxBytes: maxBytes}
 	out, _ := r.toGo(v, &st)
 	return out
 }
@@ -406,10 +422,11 @@ func (r *Realm) ToGo(v Value) any {
 // property (a throwing getter, or an interrupt observed while one runs) and
 // returns it instead of a partial result.
 func (r *Realm) ToGoStrict(v Value) (any, error) {
-	if !v.IsObject() {
+	maxNodes, maxBytes := r.MaxToGoNodes(), r.MaxOutputBytes()
+	if !v.IsObject() && maxNodes == 0 && maxBytes == 0 {
 		return r.toGo(v, nil) // a primitive needs no state
 	}
-	st := toGoState{strict: true}
+	st := toGoState{strict: true, maxNodes: maxNodes, maxBytes: maxBytes}
 	return r.toGo(v, &st)
 }
 
@@ -418,12 +435,35 @@ func (r *Realm) ToGoStrict(v Value) (any, error) {
 // stack and spill into a map only for wide graphs, so a typical hook result
 // costs its Go containers and nothing else.
 type toGoState struct {
-	strict bool
-	depth  int // containers being exported (MaxToGoDepth)
-	n      int
-	objs   [toGoSmall]*Object
-	outs   [toGoSmall]any
-	seen   map[*Object]any
+	strict   bool
+	depth    int // containers being exported (MaxToGoDepth)
+	nodes    int
+	maxNodes int
+	bytes    int64
+	maxBytes int64
+	n        int
+	objs     [toGoSmall]*Object
+	outs     [toGoSmall]any
+	seen     map[*Object]any
+}
+
+func (st *toGoState) charge(r *Realm, nbytes int64) error {
+	if st == nil {
+		return nil
+	}
+	if st.maxNodes > 0 {
+		st.nodes++
+		if st.nodes > st.maxNodes {
+			return r.outputLimitError("Exported value exceeds node limit (%d)", st.maxNodes)
+		}
+	}
+	if st.maxBytes > 0 {
+		st.bytes += nbytes
+		if st.bytes > st.maxBytes {
+			return r.outputLimitError("Exported value exceeds byte limit (%d)", st.maxBytes)
+		}
+	}
+	return nil
 }
 
 // toGoSmall is how many containers an export tracks in toGoState's arrays
@@ -459,25 +499,54 @@ func (st *toGoState) add(o *Object, out any) {
 func (r *Realm) toGo(v Value, st *toGoState) (any, error) {
 	switch v.Type() {
 	case TypeUndefined, TypeNull, TypeHole:
+		if err := st.charge(r, 8); err != nil {
+			return nil, err
+		}
 		return nil, nil
 	case TypeBoolean:
+		if err := st.charge(r, 8); err != nil {
+			return nil, err
+		}
 		return v.AsBool(), nil
 	case TypeNumber:
+		if err := st.charge(r, 8); err != nil {
+			return nil, err
+		}
 		f := v.AsNumber()
 		if f == math.Trunc(f) && f >= -9223372036854775808 && f < 9223372036854775808 && (f != 0 || !math.Signbit(f)) {
 			return int64(f), nil
 		}
 		return f, nil
 	case TypeString:
-		return v.AsString().GoString(), nil
+		s := v.AsString().GoString()
+		if err := st.charge(r, int64(len(s))+8); err != nil {
+			return nil, err
+		}
+		return s, nil
 	case TypeBigInt:
-		return v.AsBigInt().Big(), nil
+		b := v.AsBigInt().Big()
+		if err := st.charge(r, int64(b.BitLen()/8+8)); err != nil {
+			return nil, err
+		}
+		return b, nil
 	case TypeSymbol:
+		if err := st.charge(r, 8); err != nil {
+			return nil, err
+		}
 		return v.AsSymbol(), nil
+	}
+	if err := st.charge(r, 8); err != nil {
+		return nil, err
 	}
 	o := v.AsObject()
 	if o.flags&flagHostNode != 0 {
 		if src, ok := o.HostValue(); ok {
+			if raw, isRaw := src.(json.RawMessage); isRaw && st != nil && st.maxBytes > 0 {
+				st.bytes += int64(len(raw))
+				if st.bytes > st.maxBytes {
+					return nil, r.outputLimitError("Exported value exceeds byte limit (%d)", st.maxBytes)
+				}
+			}
 			return src, nil // unmodified: the Go value it was converted from
 		}
 	}
@@ -615,6 +684,12 @@ func (r *Realm) toGoContainer(o *Object, v Value, st *toGoState) (any, error) {
 		return out, nil
 	}
 	if data, ok := o.BufferData(); ok {
+		if st != nil && st.maxBytes > 0 {
+			st.bytes += int64(len(data))
+			if st.bytes > st.maxBytes {
+				return nil, r.outputLimitError("Exported value exceeds byte limit (%d)", st.maxBytes)
+			}
+		}
 		out := any(slices.Clone(data))
 		st.add(o, out)
 		return out, nil

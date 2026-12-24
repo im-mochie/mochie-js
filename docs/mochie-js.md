@@ -96,7 +96,30 @@ func main() {
 
 操作集为读取、替换、删除、导出、再次导出。独立 Python 参考模型只从输入及显式写集合生成期望。把缺失、null 和空数组分开。未修改的 Go 整数与已转换为 JS Number 的数分开。最短反例是带 RawMessage 和 nil 切片的对象，只读 model，立刻导出。增加真正写入的对照，防止总是返回原对象的错误实现过关。
 
-模型和独立参考结果一致后冻结向量和 Atlas，实际回放 FromGo → Call → ToGo。用保留所有写入前状态、忽略删除、只读时一律快照等错误版本验证测试能否发现偏差。单独存证模型、实现、测试和运行平台。这里还没有完成形式化证明。
+已完成 Rattle/AnTT 形式化建模与证明（[`verification/interop_fidelity/`](../verification/interop_fidelity/)）：5 个纯函数、27 条后置条件、0 escapes，5/5 负对照被证明器拒绝；独立 Python Oracle 先于修复冻结 25 条向量（`sha256: 6b5f0b6fc514b03bc2554726b0c6658b91d0678087ecd2d6248422d580a15035`），真实 Go `FromGo → Call → ToGo` 回放从基线 15/25 提升至 25/25 通过，6/6 真实源码变异（含未修复基线、总返回原对象、只读一律快照、合并 `nil` 切片与 `[]`、忽略 `RawMessage` 宿主缓冲区复用、忽略删除）100% 检出。
+
+## 已完成实测记录（2026-12-24，macOS arm64 / Apple M2 Ultra / Go 1.27.4 / Node v24.18.0）
+
+| 优先级 | 状态 | 关键证据 |
+|---|---|---|
+| 1. Go↔JS 互操作保真 | 已修复并形式化验证 | `verification/interop_fidelity/`：Rattle 5 函数 / 27 后置条件 / 0 escapes / 5/5 NC killed；25/25 冻结向量回放通过；6/6 源码变异检出；`TestHostRoundTripFidelity` 通过 |
+| 2. Web Streams 字节流转移 | 已修复 | `engine/builtin_arraybuffer.go` `TransferView` + `webapi/readable.go` `transferByteChunk`；覆盖偏移视图、`DataView`、待读者、空块 `TypeError` 与普通流引用语义；`audit.py` `MATCH stream`；`TestByteStreamTransferOwnership` 通过 |
+| 3. Fetch `Request` 正文转移与 48 矩阵 | 已修复 | `webapi/body.go` `transferBody` + `GET/HEAD` 前置检查 + `only-if-cached` / `duplex` 校验；`audit.py` `MATCH fetch` 与 `MATCH inherited method/body`（48/48）；`TestRequestBodyTransferAndMatrix` 通过 |
+| 4. 语言与 Node 兼容 | 已修复 | `node/buffer.go` UTF-16LE 双字节对齐（`MATCH buffer`）；`engine/hostconv.go` `-0` 符号保留（`MATCH negzero`）；`engine/builtin_string.go` 复用固定 UCD `Cased`/`Case_Ignorable`（`MATCH sigma`、`MATCH sigma-scan` `[0,[],0,[]]`）；`node/fs_diff_test.go` macOS 精确 OS 差异对照 |
+| 5. Go 宿主预算与取消隔离 | 已修复 | 新增 `Options.MaxOutputBytes`、`Options.MaxToGoNodes`、`ErrOutputLimit`、`Runtime.ResetAfterCancel()`；`TestHostBudgetsAndCancelIsolation` 覆盖 25 轮取消压力、输出/节点预算、内存限制恢复与模块状态持久边界 |
+| 6. 真实工作负载基准 | 已测（1,000 请求 100% 语义一致） | 见下表（`TestMochieWorkloadComparison` / `BenchmarkMochiePluginCompare`） |
+
+### 基准对照（Apple M2 Ultra, `go test -bench=BenchmarkMochiePluginCompare -benchmem ./tests`）
+
+| 路径 | P50 | P95 | P99 | Benchmark | Bytes/op | Allocs/op | 语义一致 |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `DirectGo` | 1.292µs | 3.75µs | 7.5µs | 1,231 ns/op | 705 B/op | 18 | 基线 |
+| `JSStringHook` | 1.667µs | 4.334µs | 9.959µs | 1,899 ns/op | 785 B/op | 21 | 1,000/1,000 |
+| `JSReadOnlyObject` | 2.167µs | 2.75µs | 3.333µs | 1,875 ns/op | 1,042 B/op | 24 | 1,000/1,000 |
+
+取消恢复实测（2ms 超时循环）：`cancel_total=2.275ms`，`reset_and_next_call=4.875µs`。HeapInUse：`direct-go` 2,720 KiB、`js-string-hook` 2,984 KiB、`js-readonly-object` 3,152 KiB。
+
+> 注：`C1`（顶层 `RawMessage` 空容器/标量原文保留）与 `C2`（完整 ECMA-402 `Intl` / locale tag 校验）保留为独立兼容边界，未在本轮变更。
 
 ## 来源与发布边界
 

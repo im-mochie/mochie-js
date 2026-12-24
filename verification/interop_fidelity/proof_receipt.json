@@ -38,5 +38,5 @@
     }
   ],
   "all_negative_controls_killed": true,
-  "rattle_root": "/home/joker/.local/opt/rattle-dev/upstream/rattle"
+  "rattle_root": "$HOME/.local/opt/rattle-dev/upstream/rattle"
 }

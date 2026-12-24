@@ -535,11 +535,11 @@ func (e *env) newRequest(input, init engine.Value) (*request, error) {
 	}
 	if init.IsNullish() {
 		if inputReq != nil && !inputReq.body.null {
-			if inputReq.body.isUsed() || inputReq.body.locked() {
-				return nil, r.TypeError("Cannot construct a Request with a Request object that has already been used.")
+			b, err := e.transferBody(inputReq)
+			if err != nil {
+				return nil, err
 			}
-			// The new request takes the body over.
-			inputReq.body = body{used: true, null: false, hasSrc: true}
+			rq.body = b
 		}
 		return rq, nil
 	}
@@ -660,6 +660,9 @@ func (e *env) newRequest(input, init engine.Value) (*request, error) {
 	if err != nil {
 		return nil, err
 	}
+	if rq.cache == "only-if-cached" && rq.mode != "same-origin" {
+		return nil, r.TypeError("Request with cache 'only-if-cached' requires mode 'same-origin'.")
+	}
 	if !bv.IsNullish() {
 		if rq.method == "GET" || rq.method == "HEAD" {
 			return nil, r.TypeError("Request with GET/HEAD method cannot have body.")
@@ -668,19 +671,66 @@ func (e *env) newRequest(input, init engine.Value) (*request, error) {
 		if err != nil {
 			return nil, err
 		}
+		if b.stream != nil && rq.duplex == "" {
+			return nil, r.TypeError("RequestInit: duplex option is required when sending a body.")
+		}
 		if b.ctype != "" && !rq.headers.has("content-type") {
 			rq.headers.append("content-type", b.ctype)
 		}
 		rq.body = b
 	} else if inputReq != nil && !inputReq.body.null {
-		if inputReq.body.isUsed() || inputReq.body.locked() {
-			return nil, r.TypeError("Cannot construct a Request with a Request object that has already been used.")
+		if rq.method == "GET" || rq.method == "HEAD" {
+			return nil, r.TypeError("Request with GET/HEAD method cannot have body.")
 		}
-		inputReq.body = body{used: true, hasSrc: true}
+		b, err := e.transferBody(inputReq)
+		if err != nil {
+			return nil, err
+		}
+		rq.body = b
 	} else if bv.IsNull() {
 		rq.body = body{null: true}
 	}
 	return rq, nil
+}
+
+// transferBody moves inputReq's body ownership to a new Request per the Fetch
+// Request constructor algorithm. When inputReq.body already exposed a
+// ReadableStream, the old stream stays attached to inputReq, becomes locked
+// and disturbed so saved references cannot drain the new Request, and the new
+// Request reads through a fresh proxy stream backed by an internal reader.
+func (e *env) transferBody(inputReq *request) (body, error) {
+	if inputReq.body.isUsed() || inputReq.body.locked() {
+		return body{}, e.r.TypeError("Cannot construct a Request with a Request object that has already been used.")
+	}
+	if inputReq.body.stream != nil {
+		old := inputReq.body.stream
+		rd, err := e.acquireReader(old, false)
+		if err != nil {
+			return body{}, err
+		}
+		old.disturbed = true
+		var proxy *readableStream
+		proxy = e.newReadable(0, func(c *rsController) error {
+			return e.read(rd, readRequest{
+				onChunk: func(v engine.Value) error {
+					if err := c.enqueue(v); err != nil {
+						return err
+					}
+					return c.pulled()
+				},
+				onClose: func() error { return c.close() },
+				onError: func(reason engine.Value) error { return c.errorWith(reason) },
+			})
+		}, func(reason engine.Value) (engine.Value, error) {
+			_, err := e.cancelStream(old, reason)
+			return undefined, err
+		})
+		proxy.ctrl.bytes = old.ctrl.bytes
+		return body{stream: proxy, ctype: inputReq.body.ctype, hasSrc: true}, nil
+	}
+	out := inputReq.body
+	inputReq.body = body{used: true, null: false, hasSrc: true}
+	return out, nil
 }
 
 // maxMethod is the longest HTTP method a Request takes. The Fetch Standard

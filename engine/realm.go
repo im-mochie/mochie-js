@@ -87,6 +87,16 @@ type RealmOptions struct {
 	// means no limit. It can be changed later with Realm.SetMemoryLimit.
 	MemoryLimit int64
 
+	// MaxOutputBytes bounds host output size (AppendJSON, AppendJSONWith, and
+	// estimated bytes exported by ToGo/ToGoStrict); exceeding it returns a
+	// RangeError wrapping ErrOutputLimit. Zero means no extra limit.
+	MaxOutputBytes int64
+
+	// MaxToGoNodes bounds the total number of values/entries exported by a
+	// single ToGo/ToGoStrict call; exceeding it returns a RangeError wrapping
+	// ErrOutputLimit (ToGoStrict) or nil (ToGo). Zero means no limit.
+	MaxToGoNodes int
+
 	// Locale is the default locale of Intl and of the toLocaleString
 	// methods, a BCP 47 language tag; "" or a tag that is not well-formed
 	// means "en-US". It is canonicalized without its Unicode extension and
@@ -285,9 +295,11 @@ type realmLazy struct {
 	shapes    *lazyShapes    // arguments objects' shapes and the for-in key cache
 	sites     *siteTable     // the array literal sites (allocsite.go)
 	poly      *polyTable     // the polymorphic property sites (icpoly.go)
-	keyMisses uint16         // keys rememberKey saw before keys exists (propkey.go)
-	memoCount uint16         // operations the memos would take before memos exists (memo.go)
-	descEpoch uint32         // lacksDescFields' answer: protoEpoch+1 when positive (builtin_object.go)
+	keyMisses      uint16         // keys rememberKey saw before keys exists (propkey.go)
+	memoCount      uint16         // operations the memos would take before memos exists (memo.go)
+	descEpoch      uint32         // lacksDescFields' answer: protoEpoch+1 when positive (builtin_object.go)
+	maxOutputBytes int64          // host output byte budget for AppendJSON/ToGo (0 = unlimited)
+	maxToGoNodes   int            // host export node budget for ToGo (0 = unlimited)
 }
 
 // lazyState returns the realm's rarely used state, creating it on first use.
@@ -347,8 +359,42 @@ func NewRealmWith(opts RealmOptions) *Realm {
 	r.SetMaxDynamicSource(opts.MaxDynamicSource)
 	r.SetDynamicCodeDisabled(opts.DisableDynamicCode)
 	r.SetMemoryLimit(opts.MemoryLimit)
+	r.SetMaxOutputBytes(opts.MaxOutputBytes)
+	r.SetMaxToGoNodes(opts.MaxToGoNodes)
 	r.SetLocale(opts.Locale)
 	return r
+}
+
+// MaxOutputBytes returns the configured host output byte limit (0 = none).
+func (r *Realm) MaxOutputBytes() int64 {
+	if r.lazy == nil {
+		return 0
+	}
+	return r.lazy.maxOutputBytes
+}
+
+// SetMaxOutputBytes sets the host output byte limit (0 or negative disables it).
+func (r *Realm) SetMaxOutputBytes(n int64) {
+	if n <= 0 && r.lazy == nil {
+		return
+	}
+	r.lazyState().maxOutputBytes = max(n, 0)
+}
+
+// MaxToGoNodes returns the configured ToGo node limit (0 = none).
+func (r *Realm) MaxToGoNodes() int {
+	if r.lazy == nil {
+		return 0
+	}
+	return r.lazy.maxToGoNodes
+}
+
+// SetMaxToGoNodes sets the ToGo node limit (0 or negative disables it).
+func (r *Realm) SetMaxToGoNodes(n int) {
+	if n <= 0 && r.lazy == nil {
+		return
+	}
+	r.lazyState().maxToGoNodes = max(n, 0)
 }
 
 // HasSharedIntrinsics reports whether the realm uses the shared frozen

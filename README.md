@@ -2,9 +2,9 @@
 
 **English** · [简体中文](README.zh_CN.md) · [Pilot plan and acceptance criteria (Chinese)](docs/mochie-js.md)
 
-A local development fork for running JavaScript plugins inside Go applications at Mochie. Based on [MoeForge/moejs v0.2.0-alpha.6](https://github.com/MoeForge/moejs/tree/ec0de6bdb1fb450955bfd2c50950acfff9995cf7). This independent pilot has no published release. Mochie modified this page for attribution, naming, test counts and local setup. The engine source still matches that revision.
+A local development fork for running JavaScript plugins inside Go applications at Mochie. Based on [MoeForge/moejs v0.2.0-alpha.6](https://github.com/MoeForge/moejs/tree/ec0de6bdb1fb450955bfd2c50950acfff9995cf7). This independent pilot has no published release. Mochie modified this page for attribution, naming, test counts and local setup.
 
-**Start with data preservation.** The [local example](docs/mochie-js.md#local) lets a plugin select the model while Go retains IDs, payloads and unset fields. Known pilot issues include read-only export, byte streams and request body transfer.
+**Priorities 1–6 verified locally (2026-12-24).** Read-only Go↔JS interop (`json.RawMessage`, `nil` slices, exact `int64` IDs, buffer-reuse isolation) is formally modeled in Rattle/AnTT (5 total functions, 27 postconditions, 0 escapes, 5/5 negative controls killed, 25/25 frozen vectors replayed, 6/6 Go source mutants killed). Web Streams byte-stream transfer, Fetch `Request` body proxy transfer + 48 method/body matrix, UTF-16LE Buffer alignment, JSON `-0` preservation, UCD-exact final sigma `Σ`, macOS `node:fs` platform expectations, Go host output/node budgets (`MaxOutputBytes`, `MaxToGoNodes`, `ErrOutputLimit`, `ResetAfterCancel`), and real-workload P95/P99 benchmarks are documented in [docs/mochie-js.md](docs/mochie-js.md).
 
 Local replay of the upstream Test262 selection passed 80,971 cases and skipped 14,268. [Scope and counting](bench/test262/README.md) · [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES)
 
