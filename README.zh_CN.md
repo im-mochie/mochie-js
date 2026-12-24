@@ -2,9 +2,9 @@
 
 [English](README.md) · **简体中文** · [维护计划与验收条件](docs/mochie-js.md)
 
-Mochie 用来试验 Go 内嵌 JavaScript 插件的本地开发分支。基于 [MoeForge/moejs v0.2.0-alpha.6](https://github.com/MoeForge/moejs/tree/ec0de6bdb1fb450955bfd2c50950acfff9995cf7)，独立维护，尚未发行。Mochie 已修改本页的标识、测试说明与本地接入步骤。引擎源码与该提交一致。
+Mochie 用来试验 Go 内嵌 JavaScript 插件的本地开发分支。基于 [MoeForge/moejs v0.2.0-alpha.6](https://github.com/MoeForge/moejs/tree/ec0de6bdb1fb450955bfd2c50950acfff9995cf7)，独立维护，尚未发行。Mochie 已修改本页的标识、测试说明与本地接入步骤；引擎已合入本地优先级 1–6 及后续审核修复。
 
-**先验证数据保真。** [本地接入示例](docs/mochie-js.md#local) 只让插件返回模型名，Go 保留原始 ID、正文和未设置的字段。当前版本仍有只读导出、字节流与 Request 正文转移问题。
+**优先级 1–6 已在本地验证（2026-12-24），后续审核修复已跟进。** 只读 Go↔JS 互操作（`json.RawMessage`、`nil` 切片、精确 `int64` ID、缓冲复用隔离）已在 Rattle/AnTT 中建模验证（5 个全函数、27 条后置条件、0 逃逸、5/5 负对照检出、25/25 冻结向量回放、6/6 Go 源码变异检出）。Web Streams 字节流转移（含 `TransferView` 外部内存记账）、Fetch `Request` 正文代理转移（含取消 Promise 传播）与 48 组方法/正文矩阵、UTF-16LE Buffer 对齐、JSON `-0` 保留、UCD 精确词尾 `Σ`、macOS `node:fs` 平台预期、Go 宿主输出/节点预算（`MaxOutputBytes` 含对象/Proxy 键与 `AppendJSON` 预检、`MaxToGoNodes`、`ErrOutputLimit`、`ResetAfterCancel`）以及本地工作负载对照均记录于 [docs/mochie-js.md](docs/mochie-js.md)（其中完整对象嵌套读取、显式写入追踪等试点范围与限制仍按该文档为准）。
 
 上游指定的 Test262 范围中，本地测试通过 80,971 项，跳过 14,268 项。[范围和计数方式](bench/test262/README.md) · [许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES)
 

@@ -260,6 +260,11 @@ func (r *Realm) TransferView(v Value) (newBuf *Object, offset, length int, err e
 		return nil, 0, 0, r.TypeError("ArrayBuffer has a host detach key")
 	}
 	data, maxLen := b.data, b.max
+	if b.externallyAccounted {
+		if data, err = r.copyExternalBytes(data, len(data)); err != nil {
+			return nil, 0, 0, err
+		}
+	}
 	b.data, b.detached = nil, true
 	nb := r.newBufferObject(r.binaryIntr().ArrayBufferPrototype, ClassArrayBuffer, data, maxLen)
 	return nb, view.offset, byteLen, nil

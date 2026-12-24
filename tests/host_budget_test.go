@@ -5,6 +5,8 @@ import (
 	"errors"
 	"math/big"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,6 +100,112 @@ export function smallObj() { return { model: "chat-v2", ok: true }; }
 		b, err := rt.AppendJSON(nil, small)
 		require.NoError(t, err)
 		require.Equal(t, `{"model":"chat-v2","ok":true}`, string(b))
+		rt.ReleaseCallData()
+	})
+
+	t.Run("ObjectAndProxyKeysRespectMaxOutputBytesWithoutDoubleNodeCount", func(t *testing.T) {
+		mod, err := moejs.Compile("keys.js", `
+export function bigShapeKey() { return { ["k".repeat(100000)]: 1 }; }
+export function bigDictKey() {
+  const o = { ["k".repeat(100000)]: 1, x: 1 };
+  delete o.x;
+  return o;
+}
+export function bigProxyKey() {
+  const k = "p".repeat(50000);
+  return new Proxy({}, {
+    ownKeys() { return [k]; },
+    getOwnPropertyDescriptor(t, prop) {
+      if (prop === k) return { enumerable: true, configurable: true, value: 1 };
+    },
+    get() { return 1; },
+  });
+}
+export function twoProps() { return { a: 1, b: 2 }; }
+`)
+		require.NoError(t, err)
+		rt := moejs.NewRuntime(moejs.Options{
+			MaxOutputBytes: 512,
+			MaxToGoNodes:   3,
+		})
+		require.NoError(t, rt.Load(mod))
+
+		for _, name := range []string{"bigShapeKey", "bigDictKey", "bigProxyKey"} {
+			hook, err := mod.Hook(name)
+			require.NoError(t, err)
+			v, err := rt.Call(hook)
+			require.NoError(t, err, name)
+			_, err = rt.ToGo(v)
+			require.ErrorIs(t, err, moejs.ErrOutputLimit, name)
+			rt.ReleaseCallData()
+		}
+
+		// Two-property object needs 3 nodes (root + 2 values); keys must not increment nodes.
+		twoHook, err := mod.Hook("twoProps")
+		require.NoError(t, err)
+		v, err := rt.Call(twoHook)
+		require.NoError(t, err)
+		got, err := rt.ToGo(v)
+		require.NoError(t, err)
+		require.Equal(t, map[string]any{"a": int64(1), "b": int64(2)}, got)
+		rt.ReleaseCallData()
+	})
+
+	t.Run("AppendJSONRejectsOversizedStringBeforeAlloc", func(t *testing.T) {
+		mod, err := moejs.Compile("bigjson.js", `
+export function bigStr() { return "x".repeat(20_000_000); }
+export function bigObjVal() { return { a: "x".repeat(20_000_000) }; }
+export function bigObjKey() { return { ["k".repeat(20_000_000)]: 1 }; }
+export function bigRope() { return "a".repeat(10_000_000) + "b".repeat(10_000_000); }
+export function pass(x) { return x; }
+`)
+		require.NoError(t, err)
+		rt := moejs.NewRuntime(moejs.Options{MaxOutputBytes: 512})
+		require.NoError(t, rt.Load(mod))
+
+		prefix := []byte("pre:")
+		for _, name := range []string{"bigStr", "bigObjVal", "bigObjKey", "bigRope"} {
+			hook, err := mod.Hook(name)
+			require.NoError(t, err)
+			v, err := rt.Call(hook)
+			require.NoError(t, err, name)
+
+			// Warm up once, then verify AppendJSON/AppendJSONWith fail fast with < 1 MiB allocated.
+			out, err := rt.AppendJSON(prefix, v)
+			require.ErrorIs(t, err, moejs.ErrOutputLimit, name)
+			require.Equal(t, prefix, out, name)
+
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			out, err = rt.AppendJSON(prefix, v)
+			runtime.ReadMemStats(&after)
+			require.ErrorIs(t, err, moejs.ErrOutputLimit, name)
+			require.Equal(t, prefix, out, name)
+			require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(1<<20), "%s AppendJSON allocated %d bytes", name, after.TotalAlloc-before.TotalAlloc)
+
+			runtime.ReadMemStats(&before)
+			out, err = rt.AppendJSONWith(prefix, v, moejs.JSONOptions{Strict: true})
+			runtime.ReadMemStats(&after)
+			require.ErrorIs(t, err, moejs.ErrOutputLimit, name)
+			require.Equal(t, prefix, out, name)
+			require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(1<<20), "%s AppendJSONWith allocated %d bytes", name, after.TotalAlloc-before.TotalAlloc)
+			rt.ReleaseCallData()
+		}
+
+		// Oversized lazy Go string must also fail before decoding/copying.
+		passHook, err := mod.Hook("pass")
+		require.NoError(t, err)
+		arg, err := rt.FromGo(strings.Repeat("z", 20_000_000))
+		require.NoError(t, err)
+		v, err := rt.Call(passHook, arg)
+		require.NoError(t, err)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		out, err := rt.AppendJSON(prefix, v)
+		runtime.ReadMemStats(&after)
+		require.ErrorIs(t, err, moejs.ErrOutputLimit)
+		require.Equal(t, prefix, out)
+		require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(1<<20), "lazy AppendJSON allocated %d bytes", after.TotalAlloc-before.TotalAlloc)
 		rt.ReleaseCallData()
 	})
 

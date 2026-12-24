@@ -722,8 +722,7 @@ func (e *env) transferBody(inputReq *request) (body, error) {
 				onError: func(reason engine.Value) error { return c.errorWith(reason) },
 			})
 		}, func(reason engine.Value) (engine.Value, error) {
-			_, err := e.cancelStream(old, reason)
-			return undefined, err
+			return e.cancelStream(old, reason)
 		})
 		proxy.ctrl.bytes = old.ctrl.bytes
 		return body{stream: proxy, ctype: inputReq.body.ctype, hasSrc: true}, nil

@@ -170,3 +170,43 @@ func TestRequestBodyTransferAndMatrix(t *testing.T) {
 		got,
 	)
 }
+
+func TestRequestBodyTransferCancelPropagation(t *testing.T) {
+	got := runWebAPIScript(t, `(async () => {
+  const url = "https://example.org/upload";
+  const out = {};
+
+  let seenReason = "";
+  const rejectingStream = new ReadableStream({
+    cancel(reason) {
+      seenReason = reason;
+      return Promise.resolve().then(() => { throw new Error("cancel boom: " + reason); });
+    }
+  });
+  const r1 = new Request(url, { method: "POST", body: rejectingStream, duplex: "half" });
+  void r1.body;
+  const r2 = new Request(r1);
+  try {
+    await r2.body.cancel("why");
+    out.reject = "unexpectedly fulfilled";
+  } catch (e) {
+    out.reject = [seenReason, e.name, e.message];
+  }
+
+  let settled = false;
+  const resolvingStream = new ReadableStream({
+    cancel(reason) {
+      return Promise.resolve().then(() => { settled = reason === "done"; });
+    }
+  });
+  const r3 = new Request(url, { method: "POST", body: resolvingStream, duplex: "half" });
+  void r3.body;
+  const r4 = new Request(r3);
+  const v = await r4.body.cancel("done");
+  out.resolve = [settled, v === undefined];
+
+  return JSON.stringify(out);
+})().then(done, e => done("ERROR: " + e))`)
+
+	require.Equal(t, `{"reject":["why","Error","cancel boom: why"],"resolve":[true,true]}`, got)
+}

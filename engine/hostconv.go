@@ -467,6 +467,19 @@ func (st *toGoState) charge(r *Realm, nbytes int64) error {
 	return nil
 }
 
+// chargeBytes adds nbytes to st.bytes without incrementing st.nodes (used for
+// property keys and raw byte payloads belonging to an already-counted container).
+func (st *toGoState) chargeBytes(r *Realm, nbytes int64) error {
+	if st == nil || st.maxBytes <= 0 {
+		return nil
+	}
+	st.bytes += nbytes
+	if st.bytes > st.maxBytes {
+		return r.outputLimitError("Exported value exceeds byte limit (%d)", st.maxBytes)
+	}
+	return nil
+}
+
 // hostVisitKey identifies a visited Go container/pointer during cycle-safe
 // HostValue budget accounting.
 type hostVisitKey struct {
@@ -900,6 +913,10 @@ func (r *Realm) toGoContainer(o *Object, v Value, st *toGoState) (any, error) {
 			if p.attrs&attrEnumerable == 0 || !p.key.IsString() {
 				continue
 			}
+			keyStr := p.key.GoString()
+			if err := st.chargeBytes(r, int64(len(keyStr))); err != nil {
+				return nil, err
+			}
 			var ev Value
 			if o.shape == shape && p.attrs&attrAccessor == 0 {
 				ev = o.slots[i]
@@ -913,7 +930,7 @@ func (r *Realm) toGoContainer(o *Object, v Value, st *toGoState) (any, error) {
 				}
 			}
 			var err error
-			if out[p.key.GoString()], err = r.toGo(ev, st); err != nil {
+			if out[keyStr], err = r.toGo(ev, st); err != nil {
 				return nil, err
 			}
 		}
@@ -940,6 +957,10 @@ func (r *Realm) toGoContainer(o *Object, v Value, st *toGoState) (any, error) {
 	out := make(map[string]any, len(keys))
 	st.add(o, out)
 	for _, k := range keys {
+		keyStr := k.GoString()
+		if err := st.chargeBytes(r, int64(len(keyStr))); err != nil {
+			return nil, err
+		}
 		ev, err := o.Get(r, k, v)
 		if err != nil {
 			if st.strict {
@@ -947,7 +968,7 @@ func (r *Realm) toGoContainer(o *Object, v Value, st *toGoState) (any, error) {
 			}
 			ev = Undefined()
 		}
-		if out[k.GoString()], err = r.toGo(ev, st); err != nil {
+		if out[keyStr], err = r.toGo(ev, st); err != nil {
 			return nil, err
 		}
 	}
