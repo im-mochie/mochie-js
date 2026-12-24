@@ -210,3 +210,314 @@ func TestRequestBodyTransferCancelPropagation(t *testing.T) {
 
 	require.Equal(t, `{"reject":["why","Error","cancel boom: why"],"resolve":[true,true]}`, got)
 }
+
+func TestRequestBodyProxyClosureAndUnlock(t *testing.T) {
+	h := newHarness(t, webapi.Options{})
+	got := h.run(`
+  const url = "https://example.org/submit";
+  const out = {};
+
+  // F01 & F02: empty stream close/error settles new reader.closed without read()
+  // and unlocks the original stream by the next event loop tick.
+  for (const mode of ["close", "error"]) {
+    let ctrl;
+    const s = new ReadableStream({ start(c) { ctrl = c; } });
+    const a = new Request(url, { method: "POST", body: s, duplex: "half" });
+    const r = new Request(a).body.getReader();
+    let settled = "pending";
+    r.closed.then(() => settled = "closed", e => settled = String(e));
+    if (mode === "error") ctrl.error("source failed"); else ctrl.close();
+    await new Promise(resolve => setImmediate(resolve));
+    out["empty-" + mode] = [settled, s.locked];
+  }
+
+  // F03: reading to done unlocks old stream and delivers body once.
+  {
+    const s = new ReadableStream({ start(c) { c.enqueue(new Uint8Array([65, 66])); c.close(); } });
+    const a = new Request(url, { method: "POST", body: s, duplex: "half" });
+    const b = new Request(a);
+    const lockedBefore = s.locked;
+    const text = await b.text();
+    await new Promise(resolve => setImmediate(resolve));
+    out.readUntilDone = [lockedBefore, text, s.locked];
+  }
+
+  // Buffered chunks when downstream has not called read() yet must not be dropped.
+  {
+    let ctrl;
+    const s = new ReadableStream({ start(c) { ctrl = c; } });
+    const a = new Request(url, { method: "POST", body: s, duplex: "half" });
+    const b = new Request(a);
+    ctrl.enqueue(new Uint8Array([65, 66]));
+    ctrl.enqueue(new Uint8Array([67]));
+    ctrl.close();
+    await new Promise(resolve => setImmediate(resolve));
+    const lockedWhileBuffered = s.locked;
+    const text = await b.text();
+    await new Promise(resolve => setImmediate(resolve));
+    out.buffered = [lockedWhileBuffered, text, s.locked];
+  }
+
+  // Pre-closed and pre-errored streams propagate without read().
+  for (const kind of ["closed", "errored"]) {
+    const s = new ReadableStream({ start(c) { if (kind === "closed") c.close(); else c.error("pre-err"); } });
+    const a = new Request(url, { method: "POST", body: s, duplex: "half" });
+    const r = new Request(a).body.getReader();
+    let settled = "pending";
+    r.closed.then(() => settled = "closed", e => settled = String(e));
+    await new Promise(resolve => setImmediate(resolve));
+    out["pre-" + kind] = [settled, s.locked];
+  }
+
+  // Buffered chunk followed by error waits for downstream read (matching Node 24 / pipeTo).
+  {
+    let ctrl;
+    const s = new ReadableStream({ start(c) { ctrl = c; } });
+    const a = new Request(url, { method: "POST", body: s, duplex: "half" });
+    const b = new Request(a);
+    const r = b.body.getReader();
+    let settled = "pending";
+    r.closed.then(() => settled = "closed", e => settled = String(e));
+    ctrl.enqueue(new Uint8Array([65]));
+    ctrl.error("boom");
+    await new Promise(resolve => setImmediate(resolve));
+    const beforeRead = [settled, s.locked];
+    const first = new TextDecoder().decode((await r.read()).value);
+    await new Promise(resolve => setImmediate(resolve));
+    out.errAfterChunk = [beforeRead, first, settled, s.locked];
+  }
+
+  // Cancel forwards reason once, awaits cleanup, and unlocks old stream (including when buffered).
+  {
+    let ctrl;
+    const reasons = [];
+    let cleaned = false;
+    const s = new ReadableStream({
+      start(c) { ctrl = c; },
+      cancel(reason) {
+        reasons.push(reason);
+        return Promise.resolve().then(() => { cleaned = true; });
+      }
+    });
+    const a = new Request(url, { method: "POST", body: s, duplex: "half" });
+    const b = new Request(a);
+    ctrl.enqueue(new Uint8Array([65]));
+    await b.body.cancel("stop");
+    await new Promise(resolve => setImmediate(resolve));
+    out.cancelOnce = [reasons, cleaned, s.locked];
+  }
+
+  // Byte stream proxy must NOT copy byte stream flag (default proxy stream shares chunk on tee()).
+  {
+    const s = new ReadableStream({ type: "bytes", start(c) { c.enqueue(new Uint8Array([65, 66])); c.close(); } });
+    const a = new Request(url, { method: "POST", body: s, duplex: "half" });
+    const b = new Request(a);
+    const [t1, t2] = b.body.tee();
+    const c1 = (await t1.getReader().read()).value;
+    const c2 = (await t2.getReader().read()).value;
+    out.byteProxy = [c1 === c2, c1.buffer === c2.buffer, new TextDecoder().decode(c1)];
+  }
+
+  // Transferring a stream preserves hasSrc=false across proxy hops for no-cors rejection.
+  {
+    const s = new ReadableStream({ start(c) { c.enqueue(new Uint8Array([65])); c.close(); } });
+    const a = new Request(url, { method: "POST", body: s, duplex: "half" });
+    const mid = new Request(a);
+    let noCorsErr = "ok";
+    try { new Request(mid, { mode: "no-cors" }); } catch (e) { noCorsErr = e.name; }
+    out.hasSrcPreserved = [noCorsErr, mid.bodyUsed];
+  }
+
+  // Proxy over a bytes-origin stream also remains a default stream (shares chunk on tee()).
+  {
+    const bytesReq = new Request(url, { method: "POST", body: new Uint8Array([65]) });
+    const orig = bytesReq.body;
+    const proxied = new Request(bytesReq);
+    const [t1, t2] = proxied.body.tee();
+    const c1 = (await t1.getReader().read()).value;
+    const c2 = (await t2.getReader().read()).value;
+    await new Promise(resolve => setImmediate(resolve));
+    out.bytesOriginProxy = [c1 === c2, new TextDecoder().decode(c1), orig.locked];
+  }
+
+  return out;
+`)
+
+	require.JSONEq(t, `{
+  "empty-close": ["closed", false],
+  "empty-error": ["source failed", false],
+  "readUntilDone": [true, "AB", false],
+  "buffered": [true, "ABC", false],
+  "pre-closed": ["closed", false],
+  "pre-errored": ["pre-err", false],
+  "errAfterChunk": [["pending", true], "A", "boom", false],
+  "cancelOnce": [["stop"], true, false],
+  "byteProxy": [true, true, "AB"],
+  "hasSrcPreserved": ["TypeError", false],
+  "bytesOriginProxy": [true, "A", false]
+}`, got)
+}
+
+func TestRequestBodyDuplexAndModeValidation(t *testing.T) {
+	h := newHarness(t, webapi.Options{})
+	got := h.run(`
+  const url = "https://example.org/submit";
+  const stream = () => new ReadableStream({ start(c) { c.enqueue(new Uint8Array([65])); c.close(); } });
+  const post = () => new Request(url, { method: "POST", body: stream(), duplex: "half" });
+  const out = {};
+
+  // F04, F05, F06 + inherited + valid replacement
+  for (const [key, opts] of Object.entries({
+    inherited: undefined,
+    emptyInit: {},
+    undefBody: { body: undefined },
+    replacement: { body: stream() },
+    explicitUndefDuplex: { body: stream(), duplex: undefined },
+    explicit: { body: stream(), duplex: "half" },
+    noCors: { body: stream(), duplex: "half", mode: "no-cors" },
+    keepalive: { body: stream(), duplex: "half", keepalive: true },
+    inheritNoCors: { mode: "no-cors" },
+    inheritNullNoCors: { body: null, mode: "no-cors" },
+    strNoCors: { body: "new", mode: "no-cors" },
+    strKeepalive: { body: "new", keepalive: true }
+  })) {
+    const req = post();
+    try {
+      const x = opts === undefined ? new Request(req) : new Request(req, opts);
+      out[key] = [await x.text(), req.bodyUsed];
+    } catch (e) {
+      out[key] = [e.name, req.bodyUsed];
+    }
+  }
+
+  // init.duplex getter must be read exactly once on both valid and rejected calls.
+  {
+    let countValid = 0;
+    const old1 = post();
+    const r1 = new Request(old1, { body: stream(), get duplex() { countValid++; return "half"; } });
+    let countReject = 0;
+    const old2 = post();
+    let rejectName = "ok";
+    try {
+      new Request(old2, { body: stream(), mode: "no-cors", get duplex() { countReject++; return "half"; } });
+    } catch (e) { rejectName = e.name; }
+    out.duplexGetter = [countValid, await r1.text(), old1.bodyUsed, countReject, rejectName, old2.bodyUsed];
+  }
+
+  // Inherited mode="no-cors" and keepalive=true from input Request apply to replacement stream,
+  // and explicit overrides allow it.
+  {
+    const nc = new Request(url, { method: "POST", mode: "no-cors" });
+    let ncErr = "ok";
+    try { new Request(nc, { body: stream(), duplex: "half" }); } catch (e) { ncErr = e.name; }
+    const ncOverride = new Request(nc, { body: stream(), duplex: "half", mode: "cors" });
+
+    const ka = new Request(url, { method: "POST", keepalive: true });
+    let kaErr = "ok";
+    try { new Request(ka, { body: stream(), duplex: "half" }); } catch (e) { kaErr = e.name; }
+    const kaOverride = new Request(ka, { body: stream(), duplex: "half", keepalive: false });
+
+    out.inheritedFlags = [ncErr, await ncOverride.text(), kaErr, await kaOverride.text()];
+  }
+
+  // Reconstructible bytes body whose .body was accessed keeps hasSrc=true so mode="no-cors" succeeds.
+  {
+    const b = new Request(url, { method: "POST", body: "abc" });
+    void b.body;
+    const c = new Request(b, { mode: "no-cors" });
+    out.bytesStreamedNoCors = [await c.text(), b.bodyUsed];
+  }
+
+  // Exact 48-case inheritance matrix (3 source states x 4 methods x 4 body args).
+  const matrix = {};
+  for (const state of ["empty", "fresh", "used"]) {
+    for (const method of ["GET", "HEAD", "PUT", "POST"]) {
+      for (const variant of ["absent", "null", "emptyString", "replacement"]) {
+        const req = state === "empty"
+          ? new Request(url, { method: "POST" })
+          : new Request(url, { method: "POST", body: "abc" });
+        if (state === "used") await req.text();
+        const init = { method };
+        if (variant !== "absent") init.body = variant === "null" ? null : variant === "emptyString" ? "" : "new";
+        const key = [state, method, variant].join("/");
+        try {
+          const res = new Request(req, init);
+          matrix[key] = ["ok", await res.text(), req.bodyUsed];
+        } catch (e) {
+          matrix[key] = [e.name, req.bodyUsed];
+        }
+      }
+    }
+  }
+  out.matrix = matrix;
+  return out;
+`)
+
+	require.JSONEq(t, `{
+  "inherited": ["A", true],
+  "emptyInit": ["A", true],
+  "undefBody": ["A", true],
+  "replacement": ["TypeError", false],
+  "explicitUndefDuplex": ["TypeError", false],
+  "explicit": ["A", false],
+  "noCors": ["TypeError", false],
+  "keepalive": ["TypeError", false],
+  "inheritNoCors": ["TypeError", false],
+  "inheritNullNoCors": ["TypeError", false],
+  "strNoCors": ["new", false],
+  "strKeepalive": ["new", false],
+  "duplexGetter": [1, "A", false, 1, "TypeError", false],
+  "inheritedFlags": ["TypeError", "A", "TypeError", "A"],
+  "bytesStreamedNoCors": ["abc", true],
+  "matrix": {
+    "empty/GET/absent": ["ok", "", false],
+    "empty/GET/null": ["ok", "", false],
+    "empty/GET/emptyString": ["TypeError", false],
+    "empty/GET/replacement": ["TypeError", false],
+    "empty/HEAD/absent": ["ok", "", false],
+    "empty/HEAD/null": ["ok", "", false],
+    "empty/HEAD/emptyString": ["TypeError", false],
+    "empty/HEAD/replacement": ["TypeError", false],
+    "empty/PUT/absent": ["ok", "", false],
+    "empty/PUT/null": ["ok", "", false],
+    "empty/PUT/emptyString": ["ok", "", false],
+    "empty/PUT/replacement": ["ok", "new", false],
+    "empty/POST/absent": ["ok", "", false],
+    "empty/POST/null": ["ok", "", false],
+    "empty/POST/emptyString": ["ok", "", false],
+    "empty/POST/replacement": ["ok", "new", false],
+    "fresh/GET/absent": ["TypeError", false],
+    "fresh/GET/null": ["TypeError", false],
+    "fresh/GET/emptyString": ["TypeError", false],
+    "fresh/GET/replacement": ["TypeError", false],
+    "fresh/HEAD/absent": ["TypeError", false],
+    "fresh/HEAD/null": ["TypeError", false],
+    "fresh/HEAD/emptyString": ["TypeError", false],
+    "fresh/HEAD/replacement": ["TypeError", false],
+    "fresh/PUT/absent": ["ok", "abc", true],
+    "fresh/PUT/null": ["ok", "abc", true],
+    "fresh/PUT/emptyString": ["ok", "", false],
+    "fresh/PUT/replacement": ["ok", "new", false],
+    "fresh/POST/absent": ["ok", "abc", true],
+    "fresh/POST/null": ["ok", "abc", true],
+    "fresh/POST/emptyString": ["ok", "", false],
+    "fresh/POST/replacement": ["ok", "new", false],
+    "used/GET/absent": ["TypeError", true],
+    "used/GET/null": ["TypeError", true],
+    "used/GET/emptyString": ["TypeError", true],
+    "used/GET/replacement": ["TypeError", true],
+    "used/HEAD/absent": ["TypeError", true],
+    "used/HEAD/null": ["TypeError", true],
+    "used/HEAD/emptyString": ["TypeError", true],
+    "used/HEAD/replacement": ["TypeError", true],
+    "used/PUT/absent": ["TypeError", true],
+    "used/PUT/null": ["TypeError", true],
+    "used/PUT/emptyString": ["ok", "", true],
+    "used/PUT/replacement": ["ok", "new", true],
+    "used/POST/absent": ["TypeError", true],
+    "used/POST/null": ["TypeError", true],
+    "used/POST/emptyString": ["ok", "", true],
+    "used/POST/replacement": ["ok", "new", true]
+  }
+}`, got)
+}
