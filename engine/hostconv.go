@@ -507,7 +507,7 @@ func (st *toGoState) chargeHostValue(r *Realm, v any, depth int, seen map[hostVi
 		}
 		k := hostVisitKey{ptr: reflect.ValueOf(x).Pointer(), kind: reflect.Map, typ: reflect.TypeFor[map[string]any]()}
 		if _, dup := seen[k]; dup {
-			return nil
+			return st.charge(r, 8)
 		}
 		seen[k] = struct{}{}
 		for key, e := range x {
@@ -524,7 +524,7 @@ func (st *toGoState) chargeHostValue(r *Realm, v any, depth int, seen map[hostVi
 		}
 		k := hostVisitKey{ptr: reflect.ValueOf(x).Pointer(), kind: reflect.Map, typ: reflect.TypeFor[map[string]string]()}
 		if _, dup := seen[k]; dup {
-			return nil
+			return st.charge(r, 8)
 		}
 		seen[k] = struct{}{}
 		for key, s := range x {
@@ -538,7 +538,7 @@ func (st *toGoState) chargeHostValue(r *Realm, v any, depth int, seen map[hostVi
 		}
 		k := hostVisitKey{ptr: reflect.ValueOf(x).Pointer(), kind: reflect.Map, typ: reflect.TypeFor[map[string][]string]()}
 		if _, dup := seen[k]; dup {
-			return nil
+			return st.charge(r, 8)
 		}
 		seen[k] = struct{}{}
 		for key, list := range x {
@@ -557,7 +557,7 @@ func (st *toGoState) chargeHostValue(r *Realm, v any, depth int, seen map[hostVi
 		}
 		k := hostVisitKey{ptr: reflect.ValueOf(x).Pointer(), kind: reflect.Slice, typ: reflect.TypeFor[[]any](), len: len(x)}
 		if _, dup := seen[k]; dup {
-			return nil
+			return st.charge(r, 8)
 		}
 		seen[k] = struct{}{}
 		for _, e := range x {
@@ -577,7 +577,7 @@ func (st *toGoState) chargeHostValue(r *Realm, v any, depth int, seen map[hostVi
 		}
 		k := hostVisitKey{ptr: reflect.ValueOf(x).Pointer(), kind: reflect.Slice, typ: reflect.TypeFor[[]map[string]any](), len: len(x)}
 		if _, dup := seen[k]; dup {
-			return nil
+			return st.charge(r, 8)
 		}
 		seen[k] = struct{}{}
 		for _, m := range x {
@@ -621,7 +621,7 @@ func (st *toGoState) chargeReflectValue(r *Realm, rv reflect.Value, depth int, s
 		}
 		k := hostVisitKey{ptr: rv.Pointer(), kind: reflect.Pointer, typ: rv.Type()}
 		if _, dup := seen[k]; dup {
-			return nil
+			return st.charge(r, 8)
 		}
 		seen[k] = struct{}{}
 		return st.chargeReflectValue(r, rv.Elem(), depth+1, seen)
@@ -633,7 +633,7 @@ func (st *toGoState) chargeReflectValue(r *Realm, rv reflect.Value, depth int, s
 		}
 		k := hostVisitKey{ptr: rv.Pointer(), kind: reflect.Map, typ: rv.Type()}
 		if _, dup := seen[k]; dup {
-			return nil
+			return st.charge(r, 8)
 		}
 		seen[k] = struct{}{}
 		iter := rv.MapRange()
@@ -655,7 +655,7 @@ func (st *toGoState) chargeReflectValue(r *Realm, rv reflect.Value, depth int, s
 		}
 		k := hostVisitKey{ptr: rv.Pointer(), kind: reflect.Slice, typ: rv.Type(), len: rv.Len()}
 		if _, dup := seen[k]; dup {
-			return nil
+			return st.charge(r, 8)
 		}
 		seen[k] = struct{}{}
 		if rv.Type().Elem().Kind() == reflect.Uint8 {

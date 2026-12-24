@@ -158,28 +158,44 @@ export function smallObj() { return { model: "chat-v2", ok: true }; }
 			rt.ReleaseCallData()
 		}
 
+		// Repeated pointers to the same value must still charge every slot.
+		one := 1
+		ptrs := make([]*int, 32)
+		for i := range ptrs {
+			ptrs[i] = &one
+		}
+		argPtrs, err := rt.FromGo(map[string]any{"p": ptrs})
+		require.NoError(t, err)
+		resPtrs, err := rt.Call(passHook, argPtrs)
+		require.NoError(t, err)
+		_, err = rt.ToGo(resPtrs)
+		require.ErrorIs(t, err, moejs.ErrOutputLimit)
+		rt.ReleaseCallData()
+
 		// Cyclic unmodified host map/slice under budgets must not hit MaxToGoDepth.
+		cycRT := moejs.NewRuntime(moejs.Options{MaxOutputBytes: 256, MaxToGoNodes: 16})
+		require.NoError(t, cycRT.Load(mod))
 		cycMap := map[string]any{"ok": true}
 		cycMap["self"] = cycMap
-		argCyc, err := rt.FromGo(cycMap)
+		argCyc, err := cycRT.FromGo(cycMap)
 		require.NoError(t, err)
-		resCyc, err := rt.Call(passHook, argCyc)
+		resCyc, err := cycRT.Call(passHook, argCyc)
 		require.NoError(t, err)
-		gotCyc, err := rt.ToGo(resCyc)
+		gotCyc, err := cycRT.ToGo(resCyc)
 		require.NoError(t, err)
 		require.Equal(t, reflect.ValueOf(cycMap).Pointer(), reflect.ValueOf(gotCyc).Pointer())
-		rt.ReleaseCallData()
+		cycRT.ReleaseCallData()
 
 		cycSlice := make([]any, 1)
 		cycSlice[0] = cycSlice
-		argSlice, err := rt.FromGo(cycSlice)
+		argSlice, err := cycRT.FromGo(cycSlice)
 		require.NoError(t, err)
-		resSlice, err := rt.Call(passHook, argSlice)
+		resSlice, err := cycRT.Call(passHook, argSlice)
 		require.NoError(t, err)
-		gotSlice, err := rt.ToGo(resSlice)
+		gotSlice, err := cycRT.ToGo(resSlice)
 		require.NoError(t, err)
 		require.Equal(t, reflect.ValueOf(cycSlice).Pointer(), reflect.ValueOf(gotSlice).Pointer())
-		rt.ReleaseCallData()
+		cycRT.ReleaseCallData()
 	})
 
 	t.Run("MemoryLimitRecovery", func(t *testing.T) {
