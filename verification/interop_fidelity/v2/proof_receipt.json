@@ -1,0 +1,64 @@
+{
+  "all_negative_controls_killed": true,
+  "crate": "interop_fidelity_v2",
+  "escapes": 0,
+  "hashes": {
+    "BUILD.bazel": "680c8e65181f35909c715f9200a384b5c27d32b52acec35f02076809d80da840",
+    "proofs/Lib.antt": "b510b8cf4edabe0bf22d3006b57470800382f56961590e5572493810c38efc7d",
+    "src/main.rt": "86905798fdb870854abe067205656a1a6cd0f9f69dded03debdbf44cb194006f"
+  },
+  "model_binary_sha256": "70f67dcf7b4a5dd6e998f28561bb7e53179b235357993d119bb114ecc998f975",
+  "negative_controls": [
+    {
+      "diagnostic": "error: `classify_export` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "classify_export",
+      "id": "nc01_expanded_unwritten_snapshots",
+      "killed": true
+    },
+    {
+      "diagnostic": "error: `effective_dirty` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "effective_dirty",
+      "id": "nc02_ignore_self_write",
+      "killed": true
+    },
+    {
+      "diagnostic": "error: `export_raw_source` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "export_raw_source",
+      "id": "nc03_reuse_reads_new_host_bytes",
+      "killed": true
+    },
+    {
+      "diagnostic": "error: `export_headers_tags_kind` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "export_headers_tags_kind",
+      "id": "nc04_collapse_typed_nil_to_empty",
+      "killed": true
+    },
+    {
+      "diagnostic": "error: `export_id_kind` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "export_id_kind",
+      "id": "nc05_round_big_int_on_readonly",
+      "killed": true
+    },
+    {
+      "diagnostic": "error: `export_raw_source` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "export_raw_source",
+      "id": "nc06_ignore_raw_nested_write",
+      "killed": true
+    }
+  ],
+  "oracle_model_ok": true,
+  "oracle_selftest_ok": true,
+  "oracle_sha256": "577084c402ff07d7217e04b4d59272cfb72530793485ced61e784fd74f382a0f",
+  "postconditions": 38,
+  "schema": "mochie-js.interop_fidelity.v2.proof",
+  "status": "PROVED",
+  "target": "mochie-js/interop_fidelity_v2",
+  "total_functions": 7,
+  "vectors_sha256": "e6618358d1e6c4188cdc8cfd5be865129c963df7a87db5cd82f8c13ca510738e"
+}

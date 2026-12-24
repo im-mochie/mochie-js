@@ -1,0 +1,280 @@
+// mochie-js Round-2 A1 (interop_fidelity_v2): Go <-> JS Data Fidelity Contract
+//
+// Separates raw kind, expansion state (including state 3: expanded_unwritten),
+// explicit write tracking (including same-Number writes and rejected writes),
+// host RawMessage buffer reuse (including equal-length valid overwrites),
+// typed map[string][]string nil provenance, and raw value source.
+//
+// Enumerations (u64):
+//   expand_state:     0=UNEXPANDED, 1=EXPANDED
+//   write_state:      0=CLEAN, 1=EXPLICIT_SELF_WRITE, 2=EXPLICIT_DIFF_WRITE, 3=REJECTED_WRITE
+//   raw_kind:         0=NONE, 1=OBJ, 2=ARR, 3=NUM, 4=STR, 5=LIT, 6=EMPTY_OBJ, 7=EMPTY_ARR
+//   raw_buf_state:    0=ORIG_BYTES, 1=REUSED_DIFF_BYTES
+//   tags_kind:        0=NIL_SLICE, 1=NONNIL_EMPTY
+//   tags_op:          0=UNTOUCHED, 1=DELETE, 2=SET_NULL, 3=SET_EMPTY, 4=PUSH_POP
+//   headers_tags_nil: 0=NONNIL_EMPTY, 1=NIL_SLICE
+//   headers_tags_op:  0=UNTOUCHED, 1=SET_EMPTY, 2=PUSH_POP
+//   raw_write_op:     0=UNTOUCHED, 1=NESTED_OR_ALIAS_WRITE, 2=REPLACE_RAW
+//   export_mode:      0=RETURN_ORIG_GO, 1=SNAPSHOT_EXPORT, 2=SNAPSHOT_PRESERVE_RAW_COPY
+//   out_id_kind:      0=SMALL_INT, 1=EXACT_INT64, 2=JS_NUMBER
+//   out_tags_kind:    0=ABSENT, 1=NULL, 2=EMPTY_ARRAY
+//   out_raw_source:   0=NONE, 1=ORIG_HOST_RAW, 2=MATERIALIZED_COPY, 3=JS_NEW_VALUE
+
+// 1. Effective dirty bit from explicit writes only (rejected writes and delete-missing stay clean).
+#[total]
+pub fn effective_dirty(
+    write_state: u64,
+    model_mod: u64,
+    tags_op: u64,
+    raw_write_op: u64,
+    headers_dirty: u64
+) -> u64
+    ensures { write_state ≡ 1 → result ≡ 1 }
+    ensures { write_state ≡ 2 → result ≡ 1 }
+    ensures { model_mod ≡ 1 → result ≡ 1 }
+    ensures { 0 < tags_op → result ≡ 1 }
+    ensures { 0 < raw_write_op → result ≡ 1 }
+    ensures { headers_dirty ≡ 1 → result ≡ 1 }
+    ensures { (write_state ≡ 0) × (model_mod ≡ 0) × (tags_op ≡ 0) × (raw_write_op ≡ 0) × (headers_dirty ≡ 0) → result ≡ 0 }
+    ensures { (write_state ≡ 3) × (model_mod ≡ 0) × (tags_op ≡ 0) × (raw_write_op ≡ 0) × (headers_dirty ≡ 0) → result ≡ 0 }
+{
+    if (write_state == 1) | (write_state == 2) | (model_mod == 1) | (tags_op > 0) | (raw_write_op > 0) | (headers_dirty == 1) {
+        1
+    } else {
+        0
+    }
+}
+
+// 2. Export mode classification (explicitly guarantees expanded_unwritten preserves RETURN_ORIG_GO).
+#[total]
+pub fn classify_export(
+    expand_state: u64,
+    dirty: u64,
+    raw_kind: u64,
+    raw_buf_state: u64
+) -> u64
+    ensures { (dirty ≡ 0) × (expand_state ≡ 0) × (raw_kind ≡ 0) → result ≡ 0 }
+    ensures { (dirty ≡ 0) × (expand_state ≡ 0) × (raw_buf_state ≡ 0) → result ≡ 0 }
+    ensures { (dirty ≡ 0) × (expand_state ≡ 1) × (raw_kind ≡ 0) → result ≡ 0 }
+    ensures { (dirty ≡ 0) × (expand_state ≡ 1) × (raw_buf_state ≡ 0) → result ≡ 0 }
+    ensures { (dirty ≡ 0) × (0 < raw_kind) × (raw_buf_state ≡ 1) → result ≡ 2 }
+    ensures { dirty ≡ 1 → result ≡ 1 }
+{
+    if dirty == 1 {
+        1
+    } else if (raw_kind > 0) & (raw_buf_state == 1) {
+        2
+    } else {
+        0
+    }
+}
+
+// 3. Exported ID representation (explicit write always exports JS_NUMBER even for same Number or small orig id).
+#[total]
+pub fn export_id_kind(
+    export_mode: u64,
+    orig_id_big: u64,
+    id_written: u64
+) -> u64
+    ensures { id_written ≡ 1 → result ≡ 2 }
+    ensures { (id_written ≡ 0) × (orig_id_big ≡ 0) → result ≡ 0 }
+    ensures { (id_written ≡ 0) × (orig_id_big ≡ 1) × (export_mode ≡ 0) → result ≡ 1 }
+    ensures { (id_written ≡ 0) × (orig_id_big ≡ 1) × (¬ (export_mode ≡ 0)) → result ≡ 2 }
+{
+    if id_written == 1 {
+        2
+    } else if orig_id_big == 0 {
+        0
+    } else if export_mode == 0 {
+        1
+    } else {
+        2
+    }
+}
+
+// 4. Parent map[string]any tags representation (ABSENT vs NULL vs EMPTY_ARRAY).
+#[total]
+pub fn export_tags_kind(
+    export_mode: u64,
+    tags_kind: u64,
+    tags_op: u64
+) -> u64
+    ensures { (export_mode ≡ 0) × (tags_kind ≡ 0) → result ≡ 1 }
+    ensures { (export_mode ≡ 0) × (tags_kind ≡ 1) → result ≡ 2 }
+    ensures { (¬ (export_mode ≡ 0)) × (tags_op ≡ 1) → result ≡ 0 }
+    ensures { (¬ (export_mode ≡ 0)) × (tags_op ≡ 2) → result ≡ 1 }
+    ensures { (¬ (export_mode ≡ 0)) × (tags_op ≡ 3) → result ≡ 2 }
+    ensures { (¬ (export_mode ≡ 0)) × (tags_op ≡ 4) → result ≡ 2 }
+    ensures { (¬ (export_mode ≡ 0)) × (tags_op ≡ 0) → result ≡ 2 }
+{
+    if export_mode == 0 {
+        if tags_kind == 0 {
+            1
+        } else {
+            2
+        }
+    } else if tags_op == 1 {
+        0
+    } else if tags_op == 2 {
+        1
+    } else {
+        2
+    }
+}
+
+// 5. Typed child map[string][]string tags representation (preserves nil vs explicit [] and push/pop).
+#[total]
+pub fn export_headers_tags_kind(
+    headers_tags_nil: u64,
+    headers_tags_op: u64
+) -> u64
+    ensures { (headers_tags_op ≡ 0) × (headers_tags_nil ≡ 1) → result ≡ 1 }
+    ensures { (headers_tags_op ≡ 0) × (headers_tags_nil ≡ 0) → result ≡ 2 }
+    ensures { headers_tags_op ≡ 1 → result ≡ 2 }
+    ensures { headers_tags_op ≡ 2 → result ≡ 2 }
+{
+    if headers_tags_op == 0 {
+        if headers_tags_nil == 1 {
+            1
+        } else {
+            2
+        }
+    } else {
+        2
+    }
+}
+
+// 6. RawMessage value source (JS write wins; reuse always yields materialized copy, never new host bytes).
+#[total]
+pub fn export_raw_source(
+    dirty: u64,
+    raw_kind: u64,
+    expand_state: u64,
+    raw_buf_state: u64,
+    raw_write_op: u64
+) -> u64
+    ensures { raw_kind ≡ 0 → result ≡ 0 }
+    ensures { (0 < raw_kind) × (0 < raw_write_op) → result ≡ 3 }
+    ensures { (0 < raw_kind) × (raw_write_op ≡ 0) × (raw_buf_state ≡ 1) → result ≡ 2 }
+    ensures { (0 < raw_kind) × (raw_write_op ≡ 0) × (raw_buf_state ≡ 0) × (dirty ≡ 0) × (expand_state ≡ 0) → result ≡ 1 }
+    ensures { (0 < raw_kind) × (raw_write_op ≡ 0) × (raw_buf_state ≡ 0) × (dirty ≡ 0) × (expand_state ≡ 1) → result ≡ 1 }
+    ensures { (0 < raw_kind) × (raw_write_op ≡ 0) × (raw_buf_state ≡ 0) × (dirty ≡ 1) → result ≡ 2 }
+{
+    if raw_kind == 0 {
+        0
+    } else if raw_write_op > 0 {
+        3
+    } else if raw_buf_state == 1 {
+        2
+    } else if dirty == 0 {
+        1
+    } else {
+        2
+    }
+}
+
+// 7. Re-export consistency check across two independent ToGo observations.
+#[total]
+pub fn re_export_consistent(
+    m1: u64,
+    r1: u64,
+    m2: u64,
+    r2: u64
+) -> u64
+    ensures { (m1 ≡ m2) × (r1 ≡ r2) → result ≡ 1 }
+    ensures { ¬ (m1 ≡ m2) → result ≡ 0 }
+    ensures { ¬ (r1 ≡ r2) → result ≡ 0 }
+{
+    if (m1 == m2) & (r1 == r2) {
+        1
+    } else {
+        0
+    }
+}
+
+// Thin I/O shell invoking the verified functions above on stdin lines.
+// Input line formats:
+//   1 write_state model_mod tags_op raw_write_op headers_dirty
+//   2 expand_state dirty raw_kind raw_buf_state
+//   3 export_mode orig_id_big id_written
+//   4 export_mode tags_kind tags_op
+//   5 headers_tags_nil headers_tags_op
+//   6 dirty raw_kind expand_state raw_buf_state raw_write_op
+//   7 m1 r1 m2 r2
+//   9 case_idx expand_state write_state model_mod tags_op raw_kind raw_buf_state raw_write_op headers_tags_nil headers_tags_op orig_id_big id_written tags_kind
+// Tag 9 returns one compact line:
+//   case_idx dirty export_mode id_kind tags_out headers_tags_out raw_source
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let tag_opt = fields.next();
+        if tag_opt.is_none() { continue; }
+        let tag: u64 = tag_opt.unwrap().parse().unwrap();
+        if tag == 1 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            println!("{}", effective_dirty(a, b, c, d, e));
+        } else if tag == 2 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            println!("{}", classify_export(a, b, c, d));
+        } else if tag == 3 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            println!("{}", export_id_kind(a, b, c));
+        } else if tag == 4 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            println!("{}", export_tags_kind(a, b, c));
+        } else if tag == 5 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            println!("{}", export_headers_tags_kind(a, b));
+        } else if tag == 6 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            println!("{}", export_raw_source(a, b, c, d, e));
+        } else if tag == 7 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            println!("{}", re_export_consistent(a, b, c, d));
+        } else if tag == 9 {
+            let idx: u64 = fields.next().unwrap().parse().unwrap();
+            let expand_state: u64 = fields.next().unwrap().parse().unwrap();
+            let write_state: u64 = fields.next().unwrap().parse().unwrap();
+            let model_mod: u64 = fields.next().unwrap().parse().unwrap();
+            let tags_op: u64 = fields.next().unwrap().parse().unwrap();
+            let raw_kind: u64 = fields.next().unwrap().parse().unwrap();
+            let raw_buf_state: u64 = fields.next().unwrap().parse().unwrap();
+            let raw_write_op: u64 = fields.next().unwrap().parse().unwrap();
+            let headers_tags_nil: u64 = fields.next().unwrap().parse().unwrap();
+            let headers_tags_op: u64 = fields.next().unwrap().parse().unwrap();
+            let orig_id_big: u64 = fields.next().unwrap().parse().unwrap();
+            let id_written: u64 = fields.next().unwrap().parse().unwrap();
+            let tags_kind: u64 = fields.next().unwrap().parse().unwrap();
+            let headers_dirty: u64 = if headers_tags_op > 0 { 1 } else { 0 };
+            let dirty = effective_dirty(write_state, model_mod, tags_op, raw_write_op, headers_dirty);
+            let mode = classify_export(expand_state, dirty, raw_kind, raw_buf_state);
+            let id_k = export_id_kind(mode, orig_id_big, id_written);
+            let tags_out = export_tags_kind(mode, tags_kind, tags_op);
+            let hdr_out = export_headers_tags_kind(headers_tags_nil, headers_tags_op);
+            let raw_src = export_raw_source(dirty, raw_kind, expand_state, raw_buf_state, raw_write_op);
+            println!("{} {} {} {} {} {} {}", idx, dirty, mode, id_k, tags_out, hdr_out, raw_src);
+        }
+    }
+}

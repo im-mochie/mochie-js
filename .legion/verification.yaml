@@ -1,0 +1,11 @@
+version: "2"
+always_required:
+  - interop-v2
+verifiers:
+  interop-v2:
+    repo: "."
+    runner: local
+    command: "python3 -B verification/interop_fidelity/v2/verify.py"
+    timeout_sec: 1800
+    spec_version: "interop-v2.1"
+    replay_target: REAL_IMPL
