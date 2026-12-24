@@ -1,6 +1,6 @@
 # F1 Verification Atlas: Request Body & Proxy Stream Contract
 
-Status: `PROOF_PENDING` (no local Rattle prover toolchain installed on this workstation; independent discrete-event Python oracle, real Go regression suite, and real source reverse-mutation checks are provided).
+Status: `PROVED` (Rattle/AnTT formal proof executed on `ssh:linux_avx2`: 11 `#[total]` functions, 46 postconditions, 0 escapes, 11/11 negative controls killed with `ANTT_PROOF_FAILURE`, strict `oracle.py --binary` cross-check passed on 96 vectors including 48-case inheritance matrix, `vectors_sha256=0a9acbc3cca06667333befef249395ca7cb857aaa4939f8d1b65d8e1807b2dd6`).
 
 ## Scope
 

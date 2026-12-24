@@ -1,0 +1,99 @@
+{
+  "all_negative_controls_killed": true,
+  "crate": "request_body_proxy",
+  "escapes": 0,
+  "hashes": {
+    "BUILD.bazel": "152d7645a908a7d80ef22f824f7f2acfa894ed2fe0dee0e95b1d71ad22cd7ff1",
+    "proofs/Lib.antt": "b510b8cf4edabe0bf22d3006b57470800382f56961590e5572493810c38efc7d",
+    "src/main.rt": "428f997a46fd4a2fa531e7ab15feca4a41e4acadcd3b996b1e1fbecb5493b542"
+  },
+  "model_binary_sha256": "c538d154c96cb2910ce338281d684f0b9035cd3045aa33c361d0c160e345a3e6",
+  "negative_controls": [
+    {
+      "diagnostic": "error: `proxy_next_state` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "proxy_next_state",
+      "id": "nc01_empty_close_stays_readable",
+      "killed": true
+    },
+    {
+      "diagnostic": "error: `proxy_next_state` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "proxy_next_state",
+      "id": "nc02_empty_error_stays_readable",
+      "killed": true
+    },
+    {
+      "diagnostic": "error: `proxy_src_locked` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "proxy_src_locked",
+      "id": "nc03_keep_old_locked_on_close",
+      "killed": true
+    },
+    {
+      "diagnostic": "error: `proxy_delivery_count` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "proxy_delivery_count",
+      "id": "nc04_drop_buffered_chunk",
+      "killed": true
+    },
+    {
+      "diagnostic": "error: `proxy_cancel_forwarded` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "proxy_cancel_forwarded",
+      "id": "nc05_allow_dup_cancel",
+      "killed": true
+    },
+    {
+      "diagnostic": "error: `proxy_is_bytes` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "proxy_is_bytes",
+      "id": "nc06_copy_bytes_flag",
+      "killed": true
+    },
+    {
+      "diagnostic": "error: `proxy_has_src` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "proxy_has_src",
+      "id": "nc07_force_has_src_true",
+      "killed": true
+    },
+    {
+      "diagnostic": "error: `request_outcome` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "request_outcome",
+      "id": "nc08_allow_missing_duplex",
+      "killed": true
+    },
+    {
+      "diagnostic": "error: `request_outcome` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "request_outcome",
+      "id": "nc09_allow_no_cors_stream",
+      "killed": true
+    },
+    {
+      "diagnostic": "error: `request_outcome` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "request_outcome",
+      "id": "nc10_allow_keepalive_stream",
+      "killed": true
+    },
+    {
+      "diagnostic": "error: `request_old_body_used` has goals that its tactic doesn't prove",
+      "failure_kind": "ANTT_PROOF_FAILURE",
+      "fn": "request_old_body_used",
+      "id": "nc11_mutate_old_on_failed_validation",
+      "killed": true
+    }
+  ],
+  "oracle_model_ok": true,
+  "oracle_selftest_ok": true,
+  "oracle_sha256": "0b4df32c6c557a18f2695130ade27495c069d17fbde6dfed846c2793ba269882",
+  "postconditions": 46,
+  "schema": "mochie-js.request_body_proxy.v1.proof",
+  "status": "PROVED",
+  "target": "mochie-js/request_body_proxy",
+  "total_functions": 11,
+  "vectors_sha256": "0a9acbc3cca06667333befef249395ca7cb857aaa4939f8d1b65d8e1807b2dd6"
+}
