@@ -99,6 +99,41 @@ export function smallObj() { return { model: "chat-v2", ok: true }; }
 		rt.ReleaseCallData()
 	})
 
+	t.Run("HostPassThroughRespectsOutputAndNodeBudgets", func(t *testing.T) {
+		mod, err := moejs.Compile("pass.js", `export function pass(x) { return x; }`)
+		require.NoError(t, err)
+		passHook, err := mod.Hook("pass")
+		require.NoError(t, err)
+		rt := moejs.NewRuntime(moejs.Options{
+			MaxOutputBytes: 64,
+			MaxToGoNodes:   4,
+		})
+		require.NoError(t, rt.Load(mod))
+
+		bigMap := map[string]any{"payload": string(make([]byte, 4096))}
+		arg, err := rt.FromGo(bigMap)
+		require.NoError(t, err)
+		res, err := rt.Call(passHook, arg)
+		require.NoError(t, err)
+		_, err = rt.ToGo(res)
+		require.ErrorIs(t, err, moejs.ErrOutputLimit)
+		_, err = rt.AppendJSON(nil, res)
+		require.ErrorIs(t, err, moejs.ErrOutputLimit)
+		rt.ReleaseCallData()
+
+		bigArr := make([]any, 32)
+		for i := range bigArr {
+			bigArr[i] = i
+		}
+		arg2, err := rt.FromGo(bigArr)
+		require.NoError(t, err)
+		res2, err := rt.Call(passHook, arg2)
+		require.NoError(t, err)
+		_, err = rt.ToGo(res2)
+		require.ErrorIs(t, err, moejs.ErrOutputLimit)
+		rt.ReleaseCallData()
+	})
+
 	t.Run("MemoryLimitRecovery", func(t *testing.T) {
 		mod, err := moejs.Compile("mem.js", `
 export function allocBomb() {

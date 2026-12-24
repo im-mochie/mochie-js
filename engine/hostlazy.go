@@ -2,6 +2,8 @@ package engine
 
 import (
 	"bytes"
+	"errors"
+	"math"
 	"strconv"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -1013,6 +1015,28 @@ func hostRawMatches(v Value, x json.RawMessage) bool {
 	}
 	if j, ok := jsonCheckLiteral(s, i, "false"); ok && jsonSkipSpace(s, j) == len(s) {
 		return v == Bool(false)
+	}
+	if s[i] == '"' {
+		if !v.IsString() {
+			return false
+		}
+		var gs string
+		return json.Unmarshal(x, &gs) == nil && hostStringEquals(v.AsString(), gs)
+	}
+	if s[i] == '-' || (s[i] >= '0' && s[i] <= '9') {
+		if !v.IsNumber() {
+			return false
+		}
+		if j, ok := jsonCheckNumber(s, i); ok && jsonSkipSpace(s, j) == len(s) {
+			f, err := strconv.ParseFloat(s[i:j], 64)
+			if err != nil {
+				var numErr *strconv.NumError
+				if !errors.As(err, &numErr) || !errors.Is(numErr.Err, strconv.ErrRange) {
+					return false
+				}
+			}
+			return math.Float64bits(v.AsNumber()) == math.Float64bits(f)
+		}
 	}
 	return false
 }

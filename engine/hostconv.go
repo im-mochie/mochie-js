@@ -466,6 +466,78 @@ func (st *toGoState) charge(r *Realm, nbytes int64) error {
 	return nil
 }
 
+// chargeHostValue accounts for an unmodified Go host container returned
+// directly by HostValue so MaxOutputBytes and MaxToGoNodes cannot be bypassed
+// by read-only pass-through hooks. The root container itself was already
+// charged by toGo.
+func (st *toGoState) chargeHostValue(r *Realm, v any, depth int) error {
+	if depth >= MaxToGoDepth {
+		return r.tooDeep("Nesting is too deep to export to Go (more than %d levels)")
+	}
+	switch x := v.(type) {
+	case nil, bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+		return st.charge(r, 8)
+	case string:
+		return st.charge(r, int64(len(x))+8)
+	case json.RawMessage:
+		return st.charge(r, int64(len(x)))
+	case json.Number:
+		return st.charge(r, int64(len(x))+8)
+	case []byte:
+		return st.charge(r, int64(len(x)))
+	case map[string]any:
+		for k, e := range x {
+			if err := st.charge(r, int64(len(k))+8); err != nil {
+				return err
+			}
+			if err := st.chargeHostValue(r, e, depth+1); err != nil {
+				return err
+			}
+		}
+	case map[string]string:
+		for k, s := range x {
+			if err := st.charge(r, int64(len(k)+len(s))+8); err != nil {
+				return err
+			}
+		}
+	case map[string][]string:
+		for k, list := range x {
+			if err := st.charge(r, int64(len(k))+8); err != nil {
+				return err
+			}
+			for _, s := range list {
+				if err := st.charge(r, int64(len(s))+8); err != nil {
+					return err
+				}
+			}
+		}
+	case []any:
+		for _, e := range x {
+			if err := st.chargeHostValue(r, e, depth+1); err != nil {
+				return err
+			}
+		}
+	case []string:
+		for _, s := range x {
+			if err := st.charge(r, int64(len(s))+8); err != nil {
+				return err
+			}
+		}
+	case []map[string]any:
+		for _, m := range x {
+			if err := st.charge(r, 8); err != nil {
+				return err
+			}
+			if err := st.chargeHostValue(r, m, depth+1); err != nil {
+				return err
+			}
+		}
+	default:
+		return st.charge(r, 8)
+	}
+	return nil
+}
+
 // toGoSmall is how many containers an export tracks in toGoState's arrays
 // before it builds the map: a hook result of a few dozen objects and
 // arrays costs no map.
@@ -541,10 +613,16 @@ func (r *Realm) toGo(v Value, st *toGoState) (any, error) {
 	o := v.AsObject()
 	if o.flags&flagHostNode != 0 {
 		if src, ok := o.HostValue(); ok {
-			if raw, isRaw := src.(json.RawMessage); isRaw && st != nil && st.maxBytes > 0 {
-				st.bytes += int64(len(raw))
-				if st.bytes > st.maxBytes {
-					return nil, r.outputLimitError("Exported value exceeds byte limit (%d)", st.maxBytes)
+			if st != nil && (st.maxNodes > 0 || st.maxBytes > 0) {
+				if raw, isRaw := src.(json.RawMessage); isRaw {
+					if st.maxBytes > 0 {
+						st.bytes += int64(len(raw))
+						if st.bytes > st.maxBytes {
+							return nil, r.outputLimitError("Exported value exceeds byte limit (%d)", st.maxBytes)
+						}
+					}
+				} else if err := st.chargeHostValue(r, src, st.depth); err != nil {
+					return nil, err
 				}
 			}
 			return src, nil // unmodified: the Go value it was converted from

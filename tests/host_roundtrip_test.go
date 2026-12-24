@@ -177,4 +177,28 @@ export function readExtraOk(x) { return x.extra.ok; }
 		require.Equal(t, true, extraOK)
 		rt.ReleaseCallData()
 	})
+
+	t.Run("PrimitiveRawMessagesPreserveHostIdentity", func(t *testing.T) {
+		readHook, err := mod.Hook("read")
+		require.NoError(t, err)
+		for _, rawText := range []string{`"s"`, `1`, `-0`, `1.5`, `null`, `true`, `false`} {
+			t.Run(rawText, func(t *testing.T) {
+				input := map[string]any{
+					"model": "chat",
+					"id":    int64(9007199254740993),
+					"tags":  []string(nil),
+					"extra": json.RawMessage(rawText),
+				}
+				arg, err := rt.FromGo(input)
+				require.NoError(t, err)
+				res, err := rt.Call(readHook, arg)
+				require.NoError(t, err)
+				g, err := rt.ToGo(res)
+				require.NoError(t, err)
+				require.Equal(t, reflect.ValueOf(input).Pointer(), reflect.ValueOf(g).Pointer(),
+					"primitive RawMessage %s must preserve host map identity on sibling read", rawText)
+				rt.ReleaseCallData()
+			})
+		}
+	})
 }
