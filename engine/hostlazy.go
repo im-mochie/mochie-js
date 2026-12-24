@@ -1020,8 +1020,7 @@ func hostRawMatches(v Value, x json.RawMessage) bool {
 		if !v.IsString() {
 			return false
 		}
-		var gs string
-		return json.Unmarshal(x, &gs) == nil && hostStringEquals(v.AsString(), gs)
+		return hostRawStringMatches(v.AsString(), s, i)
 	}
 	if s[i] == '-' || (s[i] >= '0' && s[i] <= '9') {
 		if !v.IsNumber() {
@@ -1145,4 +1144,113 @@ func hostStringEquals(s *String, g string) bool {
 		i += 2
 	}
 	return i == len(u) && utf8.ValidString(g)
+}
+
+// hostRawStringMatches compares the JSON string literal starting at s[i]
+// (which must be '"') against v at the UTF-16 code-unit level, matching the
+// engine's JSON parser exactly (including unpaired \uXXXX surrogates and
+// invalid UTF-8 bytes decoded as U+FFFD).
+func hostRawStringMatches(v *String, s string, i int) bool {
+	f := v
+	if v.needsFlat() {
+		f = v.flat(new(String))
+	}
+	isASCII := f.kind == strASCII
+	var asciiStr string
+	var units []uint16
+	nUnits := 0
+	if isASCII {
+		asciiStr = f.s
+		nUnits = len(asciiStr)
+	} else {
+		units = f.units()
+		nUnits = len(units)
+	}
+	idx := 0
+	matchUnit := func(u uint16) bool {
+		if idx >= nUnits {
+			return false
+		}
+		if isASCII {
+			if u >= 0x80 || uint16(asciiStr[idx]) != u {
+				return false
+			}
+		} else if units[idx] != u {
+			return false
+		}
+		idx++
+		return true
+	}
+	for j := i + 1; j < len(s); {
+		c := s[j]
+		switch {
+		case c == '"':
+			return idx == nUnits && jsonSkipSpace(s, j+1) == len(s)
+		case c < 0x20:
+			return false
+		case c == '\\':
+			if j+1 >= len(s) {
+				return false
+			}
+			var u uint16
+			switch s[j+1] {
+			case '"', '\\', '/':
+				u = uint16(s[j+1])
+				j += 2
+			case 'b':
+				u = '\b'
+				j += 2
+			case 'f':
+				u = '\f'
+				j += 2
+			case 'n':
+				u = '\n'
+				j += 2
+			case 'r':
+				u = '\r'
+				j += 2
+			case 't':
+				u = '\t'
+				j += 2
+			case 'u':
+				if j+5 >= len(s) {
+					return false
+				}
+				var code uint16
+				for k := j + 2; k <= j+5; k++ {
+					d := digitValue(s[k])
+					if d < 0 || d >= 16 {
+						return false
+					}
+					code = code<<4 | uint16(d)
+				}
+				u = code
+				j += 6
+			default:
+				return false
+			}
+			if !matchUnit(u) {
+				return false
+			}
+		case c < 0x80:
+			if !matchUnit(uint16(c)) {
+				return false
+			}
+			j++
+		default:
+			rn, w := utf8.DecodeRuneInString(s[j:])
+			j += w
+			if rn < 0x10000 {
+				if !matchUnit(uint16(rn)) {
+					return false
+				}
+			} else {
+				hi, lo := utf16.EncodeRune(rn)
+				if !matchUnit(uint16(hi)) || !matchUnit(uint16(lo)) {
+					return false
+				}
+			}
+		}
+	}
+	return false
 }

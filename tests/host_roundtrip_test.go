@@ -201,4 +201,39 @@ export function readExtraOk(x) { return x.extra.ok; }
 			})
 		}
 	})
+
+	t.Run("UnpairedSurrogateRawMessageMatchesExactly", func(t *testing.T) {
+		surrMod, err := moejs.Compile("surr.js", `
+export function readModel(x) { if (x.model !== "chat") throw new Error("bad"); return x; }
+export function writeReplacementChar(x) { x.extra = "\uFFFD"; return x; }
+`)
+		require.NoError(t, err)
+		surrRT := moejs.NewRuntime(moejs.Options{})
+		require.NoError(t, surrRT.Load(surrMod))
+		readH, _ := surrMod.Hook("readModel")
+		writeH, _ := surrMod.Hook("writeReplacementChar")
+
+		// Unchanged "\ud800" must preserve original host map identity.
+		in1 := map[string]any{"model": "chat", "id": int64(9007199254740993), "tags": []string(nil), "extra": json.RawMessage(`"\ud800"`)}
+		a1, err := surrRT.FromGo(in1)
+		require.NoError(t, err)
+		r1, err := surrRT.Call(readH, a1)
+		require.NoError(t, err)
+		g1, err := surrRT.ToGo(r1)
+		require.NoError(t, err)
+		require.Equal(t, reflect.ValueOf(in1).Pointer(), reflect.ValueOf(g1).Pointer())
+		surrRT.ReleaseCallData()
+
+		// Writing "\uFFFD" must NOT falsely match "\ud800" and lose the write.
+		in2 := map[string]any{"model": "chat", "id": int64(42), "tags": []string(nil), "extra": json.RawMessage(`"\ud800"`)}
+		a2, err := surrRT.FromGo(in2)
+		require.NoError(t, err)
+		r2, err := surrRT.Call(writeH, a2)
+		require.NoError(t, err)
+		g2, err := surrRT.ToGo(r2)
+		require.NoError(t, err)
+		require.NotEqual(t, reflect.ValueOf(in2).Pointer(), reflect.ValueOf(g2).Pointer())
+		require.Equal(t, "\uFFFD", g2.(map[string]any)["extra"])
+		surrRT.ReleaseCallData()
+	})
 }

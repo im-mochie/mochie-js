@@ -3,6 +3,8 @@ package tests
 import (
 	"context"
 	"errors"
+	"math/big"
+	"reflect"
 	"testing"
 	"time"
 
@@ -131,6 +133,52 @@ export function smallObj() { return { model: "chat-v2", ok: true }; }
 		require.NoError(t, err)
 		_, err = rt.ToGo(res2)
 		require.ErrorIs(t, err, moejs.ErrOutputLimit)
+		rt.ReleaseCallData()
+
+		// Nested non-switch types (struct, []int, named map, *big.Int) must not bypass budgets.
+		type namedMap map[string]string
+		type bigStruct struct{ Data string }
+		ints := make([]int, 32)
+		hugeBig := new(big.Int).Lsh(big.NewInt(1), 1024)
+		for _, tc := range []struct {
+			name string
+			in   any
+		}{
+			{"struct", map[string]any{"s": bigStruct{Data: string(make([]byte, 4096))}}},
+			{"ints", map[string]any{"n": ints}},
+			{"namedMap", map[string]any{"m": namedMap{"k": string(make([]byte, 256))}}},
+			{"bigint", map[string]any{"b": hugeBig}},
+		} {
+			arg, err := rt.FromGo(tc.in)
+			require.NoError(t, err, tc.name)
+			res, err := rt.Call(passHook, arg)
+			require.NoError(t, err, tc.name)
+			_, err = rt.ToGo(res)
+			require.ErrorIs(t, err, moejs.ErrOutputLimit, tc.name)
+			rt.ReleaseCallData()
+		}
+
+		// Cyclic unmodified host map/slice under budgets must not hit MaxToGoDepth.
+		cycMap := map[string]any{"ok": true}
+		cycMap["self"] = cycMap
+		argCyc, err := rt.FromGo(cycMap)
+		require.NoError(t, err)
+		resCyc, err := rt.Call(passHook, argCyc)
+		require.NoError(t, err)
+		gotCyc, err := rt.ToGo(resCyc)
+		require.NoError(t, err)
+		require.Equal(t, reflect.ValueOf(cycMap).Pointer(), reflect.ValueOf(gotCyc).Pointer())
+		rt.ReleaseCallData()
+
+		cycSlice := make([]any, 1)
+		cycSlice[0] = cycSlice
+		argSlice, err := rt.FromGo(cycSlice)
+		require.NoError(t, err)
+		resSlice, err := rt.Call(passHook, argSlice)
+		require.NoError(t, err)
+		gotSlice, err := rt.ToGo(resSlice)
+		require.NoError(t, err)
+		require.Equal(t, reflect.ValueOf(cycSlice).Pointer(), reflect.ValueOf(gotSlice).Pointer())
 		rt.ReleaseCallData()
 	})
 
