@@ -1,0 +1,36 @@
+{
+  "export_mode_counts": {
+    "RETURN_ORIG_GO": 28,
+    "SNAPSHOT_EXPORT": 28,
+    "SNAPSHOT_PRESERVE_RAW_COPY": 5
+  },
+  "raw_source_counts": {
+    "JS_NEW_VALUE": 8,
+    "MATERIALIZED_COPY": 23,
+    "NONE": 4,
+    "ORIG_HOST_RAW": 26
+  },
+  "required_states_all_hit": true,
+  "state_counts": {
+    "expand=0,dirty=0,raw=False,reused=0": 2,
+    "expand=0,dirty=0,raw=True,reused=0": 17,
+    "expand=0,dirty=0,raw=True,reused=1": 4,
+    "expand=0,dirty=1,raw=False,reused=0": 2,
+    "expand=0,dirty=1,raw=True,reused=0": 21,
+    "expand=1,dirty=0,raw=True,reused=0": 9,
+    "expand=1,dirty=0,raw=True,reused=1": 1,
+    "expand=1,dirty=1,raw=True,reused=0": 3,
+    "expand=1,dirty=1,raw=True,reused=1": 2
+  },
+  "total_cases": 61,
+  "unreachable_combinations": [
+    {
+      "combo": "raw=False,reused=1",
+      "reason": "Cannot reuse a host json.RawMessage buffer when no RawMessage field exists."
+    },
+    {
+      "combo": "expand=1,raw=False",
+      "reason": "Container expansion state tracks json.RawMessage object/array materialization."
+    }
+  ]
+}

@@ -1,0 +1,152 @@
+{
+  "schema": "mochie-js.interop_fidelity.v2.mutants",
+  "mutants": [
+    {
+      "id": "m_v1_01_no_raw_match",
+      "file": "engine/hostlazy.go",
+      "old": "\tif t, ok := unreadRawText(v); ok {\n\t\treturn x != nil && bytes.Equal(rawBytes(t), x)\n\t}\n\tif v.IsObject() {\n\t\tc := v.AsObject()\n\t\tif c.flags&flagHostNode != 0 && c.pkind == kindRawState {\n\t\t\trs := (*rawState)(c.extPayload())\n\t\t\treturn rs != nil && !rs.dirty && x != nil && bytes.Equal(rawBytes(rs.text), x)\n\t\t}\n\t}",
+      "new": "\tif false {\n\t\t_ = v\n\t}",
+      "witness_case": "C0_read_model_big_obj",
+      "diff_field": "exportMode",
+      "description": "Historical M1: removes RawMessage placeholder and rawState matching"
+    },
+    {
+      "id": "m_v1_02_always_return_original",
+      "file": "engine/hostlazy.go",
+      "edits": [
+        {
+          "file": "engine/object.go",
+          "old": "func (o *Object) markHostDirty() {\n\tif o.flags&flagHostNode == 0 {",
+          "new": "func (o *Object) markHostDirty() {\n\treturn\n\tif o.flags&flagHostNode == 0 {"
+        },
+        {
+          "file": "engine/hostlazy.go",
+          "old": "func (o *Object) hostUnchanged(depth int) bool {\n\tif o.pkind == kindRawState || o.pkind == kindRawChild {\n\t\treturn false\n\t}",
+          "new": "func (o *Object) hostUnchanged(depth int) bool {\n\treturn true\n\tif o.pkind == kindRawState || o.pkind == kindRawChild {\n\t\treturn false\n\t}"
+        }
+      ],
+      "witness_case": "C1_replace_model",
+      "diff_field": "model",
+      "description": "Historical M2: disables both dirty-tracking and hostUnchanged checks so modified map returns original Go map"
+    },
+    {
+      "id": "m_v1_03_always_snapshot_on_read",
+      "file": "engine/hostlazy.go",
+      "old": "func (o *Object) hostUnchanged(depth int) bool {\n\tif o.pkind == kindRawState || o.pkind == kindRawChild {\n\t\treturn false\n\t}",
+      "new": "func (o *Object) hostUnchanged(depth int) bool {\n\treturn false\n\tif o.pkind == kindRawState || o.pkind == kindRawChild {\n\t\treturn false\n\t}",
+      "witness_case": "C0_read_model_big_obj",
+      "diff_field": "exportMode",
+      "description": "Historical M3: always snapshots materialized host objects on read"
+    },
+    {
+      "id": "m_v1_04_collapse_nil_slice_and_empty_array",
+      "file": "engine/hostlazy.go",
+      "old": "\tif c.flags&flagHostNode != 0 || c.hostSliceKind() != hostSliceNil {\n\t\treturn false\n\t}",
+      "new": "\tif c.flags&flagHostNode != 0 {\n\t\treturn false\n\t}",
+      "witness_case": "C1_push_pop_tags",
+      "diff_field": "tags",
+      "description": "Historical M4: collapses nil slice and empty JS array in hostNilSliceMatches"
+    },
+    {
+      "id": "m_v1_05_ignore_raw_host_mutation",
+      "file": "engine/hostlazy.go",
+      "old": "\tif t, ok := unreadRawText(v); ok {\n\t\treturn x != nil && bytes.Equal(rawBytes(t), x)\n\t}",
+      "new": "\tif _, ok := unreadRawText(v); ok {\n\t\treturn x != nil\n\t}",
+      "witness_case": "I04_reuse_obj_eqlen_null",
+      "diff_field": "exportMode",
+      "description": "Historical M5: ignores host RawMessage buffer mutation on unread placeholder"
+    },
+    {
+      "id": "m_v1_06_ignore_delete_tags",
+      "file": "engine/hostlazy.go",
+      "edits": [
+        {
+          "file": "engine/object.go",
+          "old": "// removeNamed deletes a named property that is known to be present.\nfunc (o *Object) removeNamed(r *Realm, key PropertyKey) {\n\to.markHostDirty()",
+          "new": "// removeNamed deletes a named property that is known to be present.\nfunc (o *Object) removeNamed(r *Realm, key PropertyKey) {"
+        },
+        {
+          "file": "engine/hostlazy.go",
+          "old": "\t\tif len(props)+indices != hostLen(src) {\n\t\t\treturn false\n\t\t}",
+          "new": "\t\tif false && len(props)+indices != hostLen(src) {\n\t\t\treturn false\n\t\t}"
+        }
+      ],
+      "witness_case": "C1_delete_tags",
+      "diff_field": "tags",
+      "description": "Historical M6: disables both removeNamed dirty mark and hostMapUnchanged count check so delete is ignored on export"
+    },
+    {
+      "id": "m_a1_01_expanded_is_dirty",
+      "file": "engine/hostraw.go",
+      "old": "\tif !top {\n\t\trs := &rawState{text: text}\n\t\ttagRawChildren(o, rs)\n\t\to.setPayloadKind(kindRawState, rs)\n\t\treturn true\n\t}\n\treturn false\n}",
+      "new": "\tif !top {\n\t\trs := &rawState{text: text}\n\t\ttagRawChildren(o, rs)\n\t\to.setPayloadKind(kindRawState, rs)\n\t\treturn false\n\t}\n\treturn false\n}",
+      "witness_case": "I01_read_extra_ok",
+      "diff_field": "id",
+      "description": "A1-1: marks expanded nested RawMessage object dirty (breaks state 3)"
+    },
+    {
+      "id": "m_a1_02_compare_final_number_only",
+      "file": "engine/object.go",
+      "old": "\t\t\t\t\t*p = v\n\t\t\t\t\to.markHostDirty()\n\t\t\t\t\treturn true, nil",
+      "new": "\t\t\t\t\t*p = v\n\t\t\t\t\treturn true, nil",
+      "witness_case": "I02_write_same_num_id",
+      "diff_field": "id",
+      "description": "A1-2: skips dirty mark on named slot write (falls back to final Number comparison)"
+    },
+    {
+      "id": "m_a1_03_float_equal_raw_reuse",
+      "file": "engine/hostlazy.go",
+      "old": "\t\treturn bytes.Equal(rawBytes(rawText(snap)), x)",
+      "new": "\t\treturn x != nil",
+      "witness_case": "I04_reuse_num_9007199254740993",
+      "diff_field": "extraJson",
+      "description": "A1-3: accepts mutated primitive raw bytes without exact byte equality"
+    },
+    {
+      "id": "m_a1_04_typed_nil_merged_with_empty",
+      "file": "engine/hostlazy.go",
+      "old": "func hostStringsMatch(v Value, list []string) bool {\n\tif list == nil {\n\t\treturn hostNilSliceMatches(v)\n\t}",
+      "new": "func hostStringsMatch(v Value, list []string) bool {\n\tif false && list == nil {\n\t\treturn hostNilSliceMatches(v)\n\t}",
+      "witness_case": "I05_typed_push_pop",
+      "diff_field": "headersTags",
+      "description": "A1-4: merges typed map[string][]string nil slice with mutated empty array"
+    },
+    {
+      "id": "m_a1_05_ignore_alias_nested_write",
+      "file": "engine/object.go",
+      "old": "\tif k == kindRawState || k == kindRawChild {\n\t\tif rs := (*rawState)(o.extPayload()); rs != nil {\n\t\t\trs.dirty = true\n\t\t}\n\t}",
+      "new": "\tif k == kindRawState {\n\t\tif rs := (*rawState)(o.extPayload()); rs != nil {\n\t\t\trs.dirty = true\n\t\t}\n\t}",
+      "witness_case": "A1_alias_write_nested",
+      "diff_field": "extraJson",
+      "description": "A1-5: ignores nested child alias write inside materialized RawMessage"
+    },
+    {
+      "id": "m_a1_06_first_export_mutates_second",
+      "file": "engine/hostlazy.go",
+      "old": "\tsrc := o.hostSrc()\n\tif t, ok := src.(rawText); ok {\n\t\treturn json.RawMessage(t), true // a copy, which the host may keep and change\n\t}\n\treturn src, true",
+      "new": "\tsrc := o.hostSrc()\n\tif o.shape.key != hostSentinelKey {\n\t\to.flags &^= flagHostNode\n\t}\n\tif t, ok := src.(rawText); ok {\n\t\treturn json.RawMessage(t), true // a copy, which the host may keep and change\n\t}\n\treturn src, true",
+      "witness_case": "I01_read_extra_ok",
+      "diff_field": "reExportEqual",
+      "description": "A1-6: first ToGo export mutates host node flag, altering second ToGo export"
+    },
+    {
+      "id": "m_a1_07_hot_path_skips_dirty_mark",
+      "file": "engine/interp_run.go",
+      "old": "\t\t\t\tif o.shape == e.Shape && r.protoEpoch == e.Epoch && o.flags&flagHostNode == 0 {",
+      "new": "\t\t\t\tif o.shape == e.Shape && r.protoEpoch == e.Epoch {",
+      "witness_case": "I02_hot_write_same_num_id",
+      "diff_field": "id",
+      "description": "A1-7: interpreter SetProp IC hit skips host-node dirty tracking"
+    },
+    {
+      "id": "m_a1_08_jit_hot_path_skips_dirty_mark",
+      "file": "engine/jit_ops_props.go",
+      "old": "\tL.BranchEpochNe(e.Offset(joICEpoch), r4, objMiss)\n\tm.BranchTestMemImm(masm.NonZero, w8, joMem(r0, joObjFlags), int64(flagHostNode), objMiss)\n\tm.Load(w32, r4, e.Offset(joICLoc))",
+      "new": "\tL.BranchEpochNe(e.Offset(joICEpoch), r4, objMiss)\n\tm.Load(w32, r4, e.Offset(joICLoc))",
+      "jit": true,
+      "witness_case": "I02_hot_write_same_num_id",
+      "diff_field": "id",
+      "description": "A1-8: JIT SetProp IC hit skips host-node dirty tracking"
+    }
+  ]
+}

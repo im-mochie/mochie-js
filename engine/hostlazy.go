@@ -2,8 +2,6 @@ package engine
 
 import (
 	"bytes"
-	"errors"
-	"math"
 	"strconv"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -150,7 +148,23 @@ const (
 	hostSliceMaps
 	hostSliceRaw
 	hostSliceNil
+	hostSliceTopRaw
 )
+
+// hostMapSnap wraps a materialized map[string]any that holds at least one
+// non-placeholder json.RawMessage entry (primitive, empty container, or nil),
+// recording the immutable text copied at materialization time so buffer reuse
+// is detected by exact byte equality instead of float64 comparison.
+type hostMapSnap struct {
+	src any
+	raw map[string]string
+}
+
+// hostSliceSnap records immutable json.RawMessage byte copies captured when a
+// []any host slice materialized.
+type hostSliceSnap struct {
+	raw map[uint32]string
+}
 
 // Chunk sizing: a chunk holds exactly what the recent periods predict the
 // rest of the period needs. Past the prediction (or without one) a chunk
@@ -465,12 +479,18 @@ func (h *hostHeap) emptyObject() Value {
 
 // stringArray converts a []string value of a map[string][]string eagerly:
 // boxing the slice for a placeholder would cost an allocation per entry.
+// A nil slice keeps hostSliceNil so hostStringsMatch distinguishes it from
+// an explicit [] or mutated array.
 func (h *hostHeap) stringArray(list []string) Value {
 	items := h.valueSlice(len(list))
 	for i, s := range list {
 		items[i] = StringValue(h.str(s))
 	}
-	return ObjectValue(h.r.initArray(h.array(), items, uint32(len(items))))
+	o := h.r.initArray(h.array(), items, uint32(len(items)))
+	if list == nil {
+		o.setHostSliceKind(hostSliceNil)
+	}
+	return ObjectValue(o)
 }
 
 // cellOf is the property a converted child becomes: a data property, or,
@@ -520,12 +540,16 @@ func (o *Object) resolveHost(key PropertyKey) bool {
 }
 
 // HostValue returns the Go map or slice o was converted from by FromGo when
-// JavaScript has not modified o (see the file comment), and for a
-// json.RawMessage JavaScript has not read a new RawMessage with its text;
-// ok is false for every other object.
+// JavaScript has not modified o (see the file comment), and for an unread
+// json.RawMessage a new RawMessage with its text; ok is false for every
+// other object (including expanded nested RawMessage nodes, whose rawState
+// lets their parent container verify identity).
 func (o *Object) HostValue() (v any, ok bool) {
+	if o.flags&flagHostNode == 0 || o.pkind == kindRawState || o.pkind == kindRawChild {
+		return nil, false
+	}
 	// A placeholder is unchanged: no call of hostUnchanged for it.
-	if o.flags&flagHostNode == 0 || o.shape.key != hostSentinelKey && !o.hostUnchanged(0) {
+	if o.shape.key != hostSentinelKey && !o.hostUnchanged(0) {
 		return nil, false
 	}
 	src := o.hostSrc()
@@ -536,7 +560,8 @@ func (o *Object) HostValue() (v any, ok bool) {
 }
 
 // hostSrc is the Go value of the host node o; nil for an array node whose
-// slots JavaScript replaced by adding a named property.
+// slots JavaScript replaced by adding a named property, or for an expanded
+// RawMessage state node.
 func (o *Object) hostSrc() any {
 	if o.class == ClassArray {
 		b, ok := boxedSliceIn(o.slots)
@@ -545,27 +570,50 @@ func (o *Object) hostSrc() any {
 		}
 		return b.slice(o.hostSliceKind())
 	}
+	switch o.pkind {
+	case kindHostMapSnap:
+		return (*hostMapSnap)(o.extPayload()).src
+	case kindRawState, kindRawChild:
+		return nil
+	}
 	return o.payload()
+}
+
+// hostMapAndSnap returns the underlying Go map and any captured RawMessage
+// byte snapshot map for o.
+func (o *Object) hostMapAndSnap() (any, map[string]string) {
+	if o.pkind == kindHostMapSnap {
+		s := (*hostMapSnap)(o.extPayload())
+		return s.src, s.raw
+	}
+	return o.payload(), nil
 }
 
 // materialize converts one level of the placeholder o in place.
 func (h *hostHeap) materialize(o *Object) {
 	used := h.used
-	o.flags &^= flagDict | flagHasLazy
+	o.flags &^= flagDict | flagHasLazy | flagHostNode
 	h.touched = true
+	keepHost := true
 	if o.class == ClassArray {
-		h.materializeArray(o)
+		keepHost = h.materializeArray(o)
 	} else {
 		switch m := o.payload().(type) {
 		case map[string]any:
-			materializeMap(h, o, m, &h.anyPairs, hostConvAny{})
+			rawSnap := materializeMap(h, o, m, &h.anyPairs, hostConvAny{})
+			if len(rawSnap) > 0 {
+				o.setPayloadKind(kindHostMapSnap, &hostMapSnap{src: m, raw: rawSnap})
+			}
 		case map[string]string:
 			materializeMap(h, o, m, &h.strPairs, hostConvString{})
 		case map[string][]string:
 			materializeMap(h, o, m, &h.listPairs, hostConvList{})
 		case rawText: // a json.RawMessage (hostraw.go)
-			h.materializeRaw(o)
+			keepHost = h.materializeRaw(o)
 		}
+	}
+	if keepHost {
+		o.flags |= flagHostNode
 	}
 	h.r.bumpEpoch(o)
 	h.chargeSince(used)
@@ -586,7 +634,7 @@ func (h *hostHeap) chargeSince(used hostCounts) {
 	}
 }
 
-func (h *hostHeap) materializeArray(o *Object) {
+func (h *hostHeap) materializeArray(o *Object) bool {
 	if o.Proto() == h.r.ArrayPrototype {
 		o.shape = h.r.arrayShape()
 	} else {
@@ -596,8 +644,34 @@ func (h *hostHeap) materializeArray(o *Object) {
 	case []any:
 		items := h.valueSlice(len(x))
 		o.setElems(items)
+		var rawSnap map[uint32]string
 		for i, e := range x {
-			v, err := h.child(e)
+			var (
+				v   Value
+				err error
+			)
+			if raw, ok := e.(json.RawMessage); ok {
+				if raw == nil {
+					v = Null()
+					if rawSnap == nil {
+						rawSnap = make(map[uint32]string)
+					}
+					rawSnap[uint32(i)] = ""
+				} else {
+					s := string(raw)
+					v, err = h.r.fromRawJSONString(s, h)
+					if err == nil {
+						if _, isPlaceholder := unreadRawText(v); !isPlaceholder {
+							if rawSnap == nil {
+								rawSnap = make(map[uint32]string)
+							}
+							rawSnap[uint32(i)] = s
+						}
+					}
+				}
+			} else {
+				v, err = h.child(e)
+			}
 			if err != nil {
 				items[i] = Hole()
 				o.sparseMap()[uint32(i)] = h.cellOf(v, err)
@@ -605,20 +679,26 @@ func (h *hostHeap) materializeArray(o *Object) {
 			}
 			items[i] = v
 		}
+		if len(rawSnap) > 0 {
+			o.setPayloadKind(kindHostSliceSnap, &hostSliceSnap{raw: rawSnap})
+		}
+		return true
 	case []map[string]any:
 		items := h.valueSlice(len(x))
 		for i, m := range x {
 			items[i] = h.mapChild(m)
 		}
 		o.setElems(items)
+		return true
 	case []string:
 		items := h.valueSlice(len(x))
 		for i, s := range x {
 			items[i] = StringValue(h.str(s))
 		}
 		o.setElems(items)
+		return true
 	default: // a json.RawMessage
-		h.materializeRaw(o)
+		return h.materializeRaw(o)
 	}
 }
 
@@ -642,11 +722,38 @@ func (hostConvString) conv(h *hostHeap, v string) (Value, error) {
 
 func (hostConvList) conv(h *hostHeap, v []string) (Value, error) { return h.stringArray(v), nil }
 
+// convCapture converts v and, when v is a non-placeholder json.RawMessage,
+// records its single copied JSON string (or "" for nil) in *snap under k.
+func convCapture[V any, C hostConv[V]](h *hostHeap, c C, k string, v V, snap *map[string]string) (Value, error) {
+	if raw, ok := any(v).(json.RawMessage); ok {
+		if raw == nil {
+			if *snap == nil {
+				*snap = make(map[string]string)
+			}
+			(*snap)[k] = ""
+			return Null(), nil
+		}
+		s := string(raw)
+		val, err := h.r.fromRawJSONString(s, h)
+		if err == nil {
+			if _, isPlaceholder := unreadRawText(val); !isPlaceholder {
+				if *snap == nil {
+					*snap = make(map[string]string)
+				}
+				(*snap)[k] = s
+			}
+		}
+		return val, err
+	}
+	return c.conv(h, v)
+}
+
 // materializeMap lays out the entries of m as eager conversion did: named
 // keys sorted under the cached host shape (replayed onto the object's root
 // if its prototype was changed while it was a placeholder) or, past
 // maxShapeProps, in a dictionary, canonical array indices as elements.
-func materializeMap[V any, C hostConv[V]](h *hostHeap, o *Object, m map[string]V, scratch *[]hostPair[V], c C) {
+func materializeMap[V any, C hostConv[V]](h *hostHeap, o *Object, m map[string]V, scratch *[]hostPair[V], c C) map[string]string {
+	var rawSnap map[string]string
 	r := h.r
 	pairs := (*scratch)[:0]
 	if cap(pairs) < len(m) {
@@ -686,7 +793,7 @@ func materializeMap[V any, C hostConv[V]](h *hostHeap, o *Object, m map[string]V
 		d := o.ensureDict()
 		d.entries = make([]dictEntry, len(named))
 		for i := range named {
-			d.entries[i] = dictEntry{key: StringKey(r.InternGoString(named[i].k)), cell: h.cellOf(c.conv(h, named[i].v))}
+			d.entries[i] = dictEntry{key: StringKey(r.InternGoString(named[i].k)), cell: h.cellOf(convCapture(h, c, named[i].k, named[i].v, &rawSnap))}
 		}
 		// dropShadowed: keys that decode to one atom (shadowHostKeys).
 		r.charge(len(named)*int(unsafe.Sizeof(dictEntry{})) + d.dropShadowed())
@@ -696,7 +803,7 @@ func materializeMap[V any, C hostConv[V]](h *hostHeap, o *Object, m map[string]V
 	} else if len(named) > 0 {
 		slots := h.valueSlice(len(named))
 		for i := range named {
-			v, err := c.conv(h, named[i].v)
+			v, err := convCapture(h, c, named[i].k, named[i].v, &rawSnap)
 			if err != nil {
 				// The all-data host shape cannot describe the throwing
 				// accessor: lay the object out key by key instead.
@@ -705,7 +812,7 @@ func materializeMap[V any, C hostConv[V]](h *hostHeap, o *Object, m map[string]V
 				}
 				o.addHostNamed(r, named[i].k, h.cellOf(v, err))
 				for j := i + 1; j < len(named); j++ {
-					o.addHostNamed(r, named[j].k, h.cellOf(c.conv(h, named[j].v)))
+					o.addHostNamed(r, named[j].k, h.cellOf(convCapture(h, c, named[j].k, named[j].v, &rawSnap)))
 				}
 				slots = nil
 				break
@@ -728,10 +835,11 @@ func materializeMap[V any, C hostConv[V]](h *hostHeap, o *Object, m map[string]V
 	}
 	for _, p := range pairs[len(named):] {
 		idx, _ := parseArrayIndex(p.k)
-		o.addIndex(r, idx, h.cellOf(c.conv(h, p.v)))
+		o.addIndex(r, idx, h.cellOf(convCapture(h, c, p.k, p.v, &rawSnap)))
 	}
 	clear(pairs)
 	*scratch = trimScratch(pairs)
+	return rawSnap
 }
 
 // addHostNamed adds the entry k of a Go map laid out key by key. A key that
@@ -793,6 +901,9 @@ const maxHostVerifyDepth = 64
 // unchanged. Values Export would read through a getter, or that come from a
 // host hook or a Go function, make the node modified.
 func (o *Object) hostUnchanged(depth int) bool {
+	if o.pkind == kindRawState || o.pkind == kindRawChild {
+		return false
+	}
 	if o.shape.key == hostSentinelKey {
 		return true
 	}
@@ -806,7 +917,7 @@ func (o *Object) hostUnchanged(depth int) bool {
 }
 
 func (o *Object) hostMapUnchanged(depth int) bool {
-	src := o.payload()
+	src, rawSnap := o.hostMapAndSnap()
 	// Canonical array-index keys live in the elements (or the sparse map).
 	var sparse map[uint32]propCell
 	if o.dictTable() != nil {
@@ -824,7 +935,7 @@ func (o *Object) hostMapUnchanged(depth int) bool {
 			return false
 		}
 		for i := range props {
-			if !hostPropMatches(src, props[i].key, props[i].attrs, o.slots[i]) {
+			if !hostPropMatches(src, rawSnap, props[i].key, props[i].attrs, o.slots[i]) {
 				return false
 			}
 		}
@@ -840,7 +951,7 @@ func (o *Object) hostMapUnchanged(depth int) bool {
 		}
 		for i := range d.entries {
 			e := &d.entries[i]
-			if e.live() && !hostPropMatches(src, e.key, e.cell.attrs, e.cell.value) {
+			if e.live() && !hostPropMatches(src, rawSnap, e.key, e.cell.attrs, e.cell.value) {
 				return false
 			}
 		}
@@ -856,12 +967,12 @@ func (o *Object) hostMapUnchanged(depth int) bool {
 	var buf [10]byte
 	attrs := o.elementAttrs()
 	for i, v := range o.elems() {
-		if !v.IsHole() && (!hostEntryMatches(src, string(strconv.AppendUint(buf[:0], uint64(i), 10)), attrs, v) || !hostChildUnchanged(v, depth)) {
+		if !v.IsHole() && (!hostEntryMatches(src, rawSnap, string(strconv.AppendUint(buf[:0], uint64(i), 10)), attrs, v) || !hostChildUnchanged(v, depth)) {
 			return false
 		}
 	}
 	for i, c := range sparse {
-		if !hostEntryMatches(src, string(strconv.AppendUint(buf[:0], uint64(i), 10)), c.attrs, c.value) || !hostChildUnchanged(c.value, depth) {
+		if !hostEntryMatches(src, rawSnap, string(strconv.AppendUint(buf[:0], uint64(i), 10)), c.attrs, c.value) || !hostChildUnchanged(c.value, depth) {
 			return false
 		}
 	}
@@ -874,11 +985,19 @@ func (o *Object) hostSliceUnchanged(depth int) bool {
 	if src == nil || o.arrayLen() != uint32(n) || o.elemLen() != n || (o.dictTable() != nil && len(o.dictTable().sparse) != 0) {
 		return false
 	}
+	var rawSnap map[uint32]string
+	if o.pkind == kindHostSliceSnap {
+		rawSnap = (*hostSliceSnap)(o.extPayload()).raw
+	}
 	items := o.elems()
 	switch x := src.(type) {
 	case []any:
 		for i, e := range x {
-			if !hostValueMatches(items[i], e) {
+			snap, hasSnap := "", false
+			if rawSnap != nil {
+				snap, hasSnap = rawSnap[uint32(i)]
+			}
+			if !hostValueMatches(items[i], e, snap, hasSnap) {
 				return false
 			}
 		}
@@ -890,7 +1009,7 @@ func (o *Object) hostSliceUnchanged(depth int) bool {
 		}
 	case []map[string]any:
 		for i, m := range x {
-			if !hostValueMatches(items[i], m) {
+			if !hostValueMatches(items[i], m, "", false) {
 				return false
 			}
 		}
@@ -906,20 +1025,27 @@ func (o *Object) hostSliceUnchanged(depth int) bool {
 // hostPropMatches compares one own property of a map node with the entry of
 // src under the same key; the caller has checked that the counts agree, so
 // matching every property matches the key sets too.
-func hostPropMatches(src any, key PropertyKey, attrs uint8, v Value) bool {
-	return key.IsString() && hostEntryMatches(src, key.GoString(), attrs, v)
+func hostPropMatches(src any, rawSnap map[string]string, key PropertyKey, attrs uint8, v Value) bool {
+	return key.IsString() && hostEntryMatches(src, rawSnap, key.GoString(), attrs, v)
 }
 
 // hostEntryMatches compares the own property k (with attributes attrs and
 // value v) with the entry of src under k.
-func hostEntryMatches(src any, k string, attrs uint8, v Value) bool {
+func hostEntryMatches(src any, rawSnap map[string]string, k string, attrs uint8, v Value) bool {
 	if attrs&(attrEnumerable|attrAccessor) != attrEnumerable {
 		return false
 	}
 	switch m := src.(type) {
 	case map[string]any:
 		e, ok := m[k]
-		return ok && hostValueMatches(v, e)
+		if !ok {
+			return false
+		}
+		snap, hasSnap := "", false
+		if rawSnap != nil {
+			snap, hasSnap = rawSnap[k]
+		}
+		return hostValueMatches(v, e, snap, hasSnap)
 	case map[string]string:
 		s, ok := m[k]
 		return ok && v.IsString() && hostStringEquals(v.AsString(), s)
@@ -933,7 +1059,7 @@ func hostEntryMatches(src any, k string, attrs uint8, v Value) bool {
 // hostValueMatches reports whether v is what materialization makes of the Go
 // value e (a child container only by identity; hostChildUnchanged checks the
 // child's own state).
-func hostValueMatches(v Value, e any) bool {
+func hostValueMatches(v Value, e any, snap string, hasSnap bool) bool {
 	switch x := e.(type) {
 	case string:
 		return v.IsString() && hostStringEquals(v.AsString(), x)
@@ -965,7 +1091,7 @@ func hostValueMatches(v Value, e any) bool {
 		}
 		return hostContainerMatches(v, e, len(x), false, true)
 	case json.RawMessage:
-		return hostRawMatches(v, x)
+		return hostRawMatches(v, x, snap, hasSnap)
 	}
 	want, ok, err := scalarFromGo(e)
 	return ok && err == nil && v == want
@@ -988,54 +1114,27 @@ func hostNilSliceMatches(v Value) bool {
 }
 
 // hostRawMatches reports whether v still matches an untouched json.RawMessage
-// entry whose copied bytes equal x (detecting host buffer reuse).
-func hostRawMatches(v Value, x json.RawMessage) bool {
-	if x == nil {
-		return v.IsNull()
-	}
+// entry whose copied bytes equal x verbatim (detecting equal-length valid
+// buffer reuse, including numeric values that round to the same float64).
+func hostRawMatches(v Value, x json.RawMessage, snap string, hasSnap bool) bool {
 	if t, ok := unreadRawText(v); ok {
-		return bytes.Equal(rawBytes(t), x)
+		return x != nil && bytes.Equal(rawBytes(t), x)
 	}
-	s := bytesToString(x)
-	i := jsonSkipSpace(s, 0)
-	if i >= len(s) {
-		return false
-	}
-	if (s[i] == '{' || s[i] == '[') && len(s) <= maxStringLength {
-		if n, ok := jsonCheck(s, i); ok && n == 0 {
-			return hostContainerMatches(v, nil, 0, false, s[i] == '[')
+	if v.IsObject() {
+		c := v.AsObject()
+		if c.flags&flagHostNode != 0 && c.pkind == kindRawState {
+			rs := (*rawState)(c.extPayload())
+			return rs != nil && !rs.dirty && x != nil && bytes.Equal(rawBytes(rs.text), x)
 		}
-		return false
 	}
-	if j, ok := jsonCheckLiteral(s, i, "null"); ok && jsonSkipSpace(s, j) == len(s) {
-		return v.IsNull()
-	}
-	if j, ok := jsonCheckLiteral(s, i, "true"); ok && jsonSkipSpace(s, j) == len(s) {
-		return v == Bool(true)
-	}
-	if j, ok := jsonCheckLiteral(s, i, "false"); ok && jsonSkipSpace(s, j) == len(s) {
-		return v == Bool(false)
-	}
-	if s[i] == '"' {
-		if !v.IsString() {
+	if hasSnap {
+		if x == nil {
+			return snap == "" && v.IsNull()
+		}
+		if snap == "" {
 			return false
 		}
-		return hostRawStringMatches(v.AsString(), s, i)
-	}
-	if s[i] == '-' || (s[i] >= '0' && s[i] <= '9') {
-		if !v.IsNumber() {
-			return false
-		}
-		if j, ok := jsonCheckNumber(s, i); ok && jsonSkipSpace(s, j) == len(s) {
-			f, err := strconv.ParseFloat(s[i:j], 64)
-			if err != nil {
-				var numErr *strconv.NumError
-				if !errors.As(err, &numErr) || !errors.Is(numErr.Err, strconv.ErrRange) {
-					return false
-				}
-			}
-			return math.Float64bits(v.AsNumber()) == math.Float64bits(f)
-		}
+		return bytes.Equal(rawBytes(rawText(snap)), x)
 	}
 	return false
 }
@@ -1073,16 +1172,25 @@ func hostChildUnchanged(v Value, depth int) bool {
 		return true
 	}
 	c := v.AsObject()
+	if c.pkind == kindRawState || c.pkind == kindRawChild {
+		return c.flags&flagHostNode != 0 && !(*rawState)(c.extPayload()).dirty
+	}
 	return c.flags&flagHostNode == 0 || c.hostUnchanged(depth+1)
 }
 
 // hostStringsMatch matches the eagerly converted array of a
-// map[string][]string entry.
+// map[string][]string entry, distinguishing nil slices from empty slices.
 func hostStringsMatch(v Value, list []string) bool {
+	if list == nil {
+		return hostNilSliceMatches(v)
+	}
 	if !v.IsObject() {
 		return false
 	}
 	a := v.AsObject()
+	if a.hostSliceKind() == hostSliceNil {
+		return false
+	}
 	if a.class != ClassArray || a.arrayLen() != uint32(len(list)) || a.elemLen() != len(list) || (a.dictTable() != nil && len(a.dictTable().sparse) != 0) {
 		return false
 	}
@@ -1144,113 +1252,4 @@ func hostStringEquals(s *String, g string) bool {
 		i += 2
 	}
 	return i == len(u) && utf8.ValidString(g)
-}
-
-// hostRawStringMatches compares the JSON string literal starting at s[i]
-// (which must be '"') against v at the UTF-16 code-unit level, matching the
-// engine's JSON parser exactly (including unpaired \uXXXX surrogates and
-// invalid UTF-8 bytes decoded as U+FFFD).
-func hostRawStringMatches(v *String, s string, i int) bool {
-	f := v
-	if v.needsFlat() {
-		f = v.flat(new(String))
-	}
-	isASCII := f.kind == strASCII
-	var asciiStr string
-	var units []uint16
-	nUnits := 0
-	if isASCII {
-		asciiStr = f.s
-		nUnits = len(asciiStr)
-	} else {
-		units = f.units()
-		nUnits = len(units)
-	}
-	idx := 0
-	matchUnit := func(u uint16) bool {
-		if idx >= nUnits {
-			return false
-		}
-		if isASCII {
-			if u >= 0x80 || uint16(asciiStr[idx]) != u {
-				return false
-			}
-		} else if units[idx] != u {
-			return false
-		}
-		idx++
-		return true
-	}
-	for j := i + 1; j < len(s); {
-		c := s[j]
-		switch {
-		case c == '"':
-			return idx == nUnits && jsonSkipSpace(s, j+1) == len(s)
-		case c < 0x20:
-			return false
-		case c == '\\':
-			if j+1 >= len(s) {
-				return false
-			}
-			var u uint16
-			switch s[j+1] {
-			case '"', '\\', '/':
-				u = uint16(s[j+1])
-				j += 2
-			case 'b':
-				u = '\b'
-				j += 2
-			case 'f':
-				u = '\f'
-				j += 2
-			case 'n':
-				u = '\n'
-				j += 2
-			case 'r':
-				u = '\r'
-				j += 2
-			case 't':
-				u = '\t'
-				j += 2
-			case 'u':
-				if j+5 >= len(s) {
-					return false
-				}
-				var code uint16
-				for k := j + 2; k <= j+5; k++ {
-					d := digitValue(s[k])
-					if d < 0 || d >= 16 {
-						return false
-					}
-					code = code<<4 | uint16(d)
-				}
-				u = code
-				j += 6
-			default:
-				return false
-			}
-			if !matchUnit(u) {
-				return false
-			}
-		case c < 0x80:
-			if !matchUnit(uint16(c)) {
-				return false
-			}
-			j++
-		default:
-			rn, w := utf8.DecodeRuneInString(s[j:])
-			j += w
-			if rn < 0x10000 {
-				if !matchUnit(uint16(rn)) {
-					return false
-				}
-			} else {
-				hi, lo := utf16.EncodeRune(rn)
-				if !matchUnit(uint16(hi)) || !matchUnit(uint16(lo)) {
-					return false
-				}
-			}
-		}
-	}
-	return false
 }

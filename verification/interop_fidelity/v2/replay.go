@@ -100,6 +100,7 @@ export function read_extra_consecutive(x) { if (!x.extra.ok || !x.extra.ok) thro
 export function read_headers_tags(x) { if (!Array.isArray(x.headers.tags)) throw new Error("bad headers.tags"); return x; }
 export function replace_model(x) { x.model = "chat-v2"; return x; }
 export function write_id_same_num(x) { x.id = 9007199254740992; return x; }
+export function hot_write_id_same_num(x) { if (x.model !== "chat") throw new Error("bad model"); x.id = 9007199254740992; return x; }
 export function write_id_self(x) { x.id = x.id; return x; }
 export function write_id_small(x) { x.id = 99; return x; }
 export function write_id_then_restore(x) { x.id = 9007199254740992; x.id = 9007199254740993; return x; }
@@ -135,6 +136,7 @@ export function write_nested_raw(x) { x.extra.ok = false; return x; }
 export function alias_write_raw(x) { const y = x.extra; y.ok = false; return x; }
 export function alias_write_raw_nested(x) { const z = x.extra.nested; z.a = 2; return x; }
 export function replace_raw_num(x) { x.extra = 9007199254740992; return x; }
+export function hot_replace_raw_num(x) { if (x.model !== "chat") throw new Error("bad model"); x.extra = 9007199254740992; return x; }
 export function replace_raw_obj(x) { x.extra = { replaced: 1 }; return x; }
 export function make_plain_same_shape() { return { extra: 0, id: 0, model: "chat", tags: [] }; }
 `
@@ -340,11 +342,26 @@ func main() {
 			}
 		}
 
-		// Hot/JIT warmup: interleave plain same-shape JS objects AND fresh host objects.
+		// Hot/JIT warmup: cross jitDefaultThreshold (1000) and materialize x
+		// before SetProp so both interpreter SetProp IC and JIT SetProp fast
+		// paths are exercised against plain same-shape and host objects.
+		hotHookName := ""
 		if in.HotWarmup > 0 && len(coreOps) > 0 {
-			wHook, err := mod.Hook(hookForOp(coreOps[0], in.WriteRawVal))
+			switch hookForOp(coreOps[0], in.WriteRawVal) {
+			case "write_id_same_num":
+				hotHookName = "hot_write_id_same_num"
+			case "replace_raw_num":
+				hotHookName = "hot_replace_raw_num"
+			default:
+				hotHookName = hookForOp(coreOps[0], in.WriteRawVal)
+			}
+			warmupN := in.HotWarmup
+			if warmupN < 1500 {
+				warmupN = 1500
+			}
+			wHook, err := mod.Hook(hotHookName)
 			must(err)
-			for w := 0; w < in.HotWarmup; w++ {
+			for w := 0; w < warmupN; w++ {
 				if w%2 == 0 {
 					plainObj, err := rt.Call(makePlainHook)
 					must(err)
@@ -408,7 +425,12 @@ func main() {
 				reuseSawInvalid = in.InvalidTruncation && !json.Valid(rawBuf)
 				continue
 			}
-			hook, err := mod.Hook(hookForOp(op, in.WriteRawVal))
+			hName := hookForOp(op, in.WriteRawVal)
+			if hotHookName != "" {
+				hName = hotHookName
+				hotHookName = ""
+			}
+			hook, err := mod.Hook(hName)
 			must(err)
 			res, err = rt.Call(hook, res)
 			must(err)

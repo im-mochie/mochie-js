@@ -160,6 +160,7 @@ def run_go_replay(
         if jit:
             cmd.append("-tags=moejs_jit")
             env["MOEJS_JIT"] = "1"
+            env["MOEJS_JIT_THRESHOLD"] = "0"
         cmd.extend([
             "./verification/interop_fidelity/v2/replay.go",
             "--vectors", str(vec_path),
@@ -190,9 +191,18 @@ def validate_manifest(mutants: Any) -> list[dict[str, Any]]:
     if not isinstance(mutants, list) or len(mutants) == 0:
         raise RuntimeError("EMPTY_OR_INVALID_MUTANT_MANIFEST")
     seen_ids: set[str] = set()
-    required = {"id", "file", "old", "new", "witness_case", "diff_field"}
+    required = {"id", "witness_case", "diff_field"}
     for m in mutants:
         if not isinstance(m, dict) or not required.issubset(m.keys()):
+            raise RuntimeError(f"MALFORMED_MUTANT_ENTRY: {m!r}")
+        if "edits" in m:
+            edits = m["edits"]
+            if not isinstance(edits, list) or not edits:
+                raise RuntimeError(f"MALFORMED_MUTANT_EDITS: {m!r}")
+            for ed in edits:
+                if not isinstance(ed, dict) or not {"file", "old", "new"}.issubset(ed.keys()):
+                    raise RuntimeError(f"MALFORMED_MUTANT_EDIT: {ed!r}")
+        elif not {"file", "old", "new"}.issubset(m.keys()):
             raise RuntimeError(f"MALFORMED_MUTANT_ENTRY: {m!r}")
         mid = m["id"]
         if not isinstance(mid, str) or not mid:
@@ -285,28 +295,36 @@ def run_mutants(repo: Path, v2_dir: Path, want_case_ids: set[str]) -> dict[str, 
     with tempfile.TemporaryDirectory(prefix="mochie_v2_mut_") as td:
         tmp_root = Path(td)
         for m in mutants:
-            src_file = repo / m["file"]
-            if not src_file.is_file():
+            edits = m.get("edits") or [{"file": m["file"], "old": m["old"], "new": m["new"]}]
+            bad_status = None
+            bad_file = edits[0]["file"]
+            loaded: list[tuple[str, str, str, str]] = []
+            for ed in edits:
+                src_file = repo / ed["file"]
+                if not src_file.is_file():
+                    bad_status = "MISSING_FILE"
+                    bad_file = ed["file"]
+                    break
+                orig_txt = src_file.read_text(encoding="utf-8")
+                cnt = orig_txt.count(ed["old"])
+                if cnt != 1:
+                    bad_status = f"NON_UNIQUE_MATCH({cnt})"
+                    bad_file = ed["file"]
+                    break
+                loaded.append((ed["file"], orig_txt, ed["old"], ed["new"]))
+            if bad_status is not None:
                 results.append({
                     "id": m["id"],
-                    "file": m["file"],
+                    "file": bad_file,
                     "outcome": "INVALID",
-                    "replay_status": "MISSING_FILE",
-                })
-                continue
-            orig_txt = src_file.read_text(encoding="utf-8")
-            cnt = orig_txt.count(m["old"])
-            if cnt != 1:
-                results.append({
-                    "id": m["id"],
-                    "file": m["file"],
-                    "outcome": "INVALID",
-                    "replay_status": f"NON_UNIQUE_MATCH({cnt})",
+                    "replay_status": bad_status,
                 })
                 continue
             work = tmp_root / m["id"]
             shutil.copytree(repo, work, ignore=shutil.ignore_patterns(".git", ".wt", "bench"))
-            (work / m["file"]).write_text(orig_txt.replace(m["old"], m["new"], 1), encoding="utf-8")
+            for rel, _, old_s, new_s in loaded:
+                cur_txt = (work / rel).read_text(encoding="utf-8")
+                (work / rel).write_text(cur_txt.replace(old_s, new_s, 1), encoding="utf-8")
             st, rep, detail = run_go_replay(work, vec_p, sha_p, jit=bool(m.get("jit", False)))
             ev = evaluate_mutant_result(m, st, rep, want_case_ids, detail)
             results.append(ev)

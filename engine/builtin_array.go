@@ -291,7 +291,7 @@ func fillableArray(o *Object, end int64) bool {
 // rewritten in place: extensible, not sealed, frozen or shared, writable
 // length.
 func mutableArray(o *Object) bool {
-	return plainArray(o) && o.flags&(flagSealed|flagFrozen|flagShared|flagExtensible) == flagExtensible && o.lengthWritable()
+	return plainArray(o) && o.flags&(flagSealed|flagFrozen|flagShared|flagHostNode|flagExtensible) == flagExtensible && o.lengthWritable()
 }
 
 // relativeIndex clamps ToIntegerOrInfinity(v) into [0, length], counting

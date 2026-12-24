@@ -236,4 +236,147 @@ export function writeReplacementChar(x) { x.extra = "\uFFFD"; return x; }
 		require.Equal(t, "\uFFFD", g2.(map[string]any)["extra"])
 		surrRT.ReleaseCallData()
 	})
+
+	t.Run("Round2_I01_To_I05_AndAliases", func(t *testing.T) {
+		r2Mod, err := moejs.Compile("round2_a1.js", `
+export function readExtraOk(x) { if (!x.extra.ok) throw new Error("bad"); return x; }
+export function readExtraArr0(x) { if (x.extra[0] !== 1) throw new Error("bad"); return x; }
+export function readExtraAlias(x) { const y = x.extra; if (!y.ok) throw new Error("bad"); return x; }
+export function readExtraNested(x) { if (x.extra.nested.a !== 1) throw new Error("bad"); return x; }
+export function writeSameNumID(x) { if (x.model !== "chat") throw new Error("bad"); x.id = 9007199254740992; return x; }
+export function writeSelfID(x) { x.id = x.id; return x; }
+export function replaceNumericRaw(x) { x.extra = 9007199254740992; return x; }
+export function readModel(x) { if (x.model !== "chat") throw new Error("bad"); return x; }
+export function setTypedEmpty(x) { x.headers.tags = []; return x; }
+export function pushPopTyped(x) { x.headers.tags.push("a"); x.headers.tags.pop(); return x; }
+export function aliasWriteRaw(x) { const y = x.extra; y.ok = false; return x; }
+export function aliasWriteRawNested(x) { const z = x.extra.nested; z.a = 2; return x; }
+export function deleteMissing(x) { delete x.missing; return x; }
+export function frozenStrict(x) { Object.freeze(x); try { x.id = 9007199254740992; } catch (e) {} return x; }
+export function makePlain() { return { extra: 0, id: 0, model: "chat", tags: [] }; }
+`)
+		require.NoError(t, err)
+		r2RT := moejs.NewRuntime(moejs.Options{})
+		require.NoError(t, r2RT.Load(r2Mod))
+
+		callDouble := func(hookName string, in map[string]any, reuse []byte) (map[string]any, string, string, bool) {
+			h, err := r2Mod.Hook(hookName)
+			require.NoError(t, err)
+			arg, err := r2RT.FromGo(in)
+			require.NoError(t, err)
+			res, err := r2RT.Call(h, arg)
+			require.NoError(t, err)
+			if reuse != nil {
+				copy(in["extra"].(json.RawMessage), reuse)
+			}
+			g1, err := r2RT.ToGo(res)
+			require.NoError(t, err)
+			j1, err := json.Marshal(g1)
+			require.NoError(t, err)
+			g2, err := r2RT.ToGo(res)
+			require.NoError(t, err)
+			j2, err := json.Marshal(g2)
+			require.NoError(t, err)
+			require.Equal(t, string(j1), string(j2), "consecutive ToGo must agree on %s", hookName)
+			m1 := g1.(map[string]any)
+			same := reflect.ValueOf(m1).Pointer() == reflect.ValueOf(in).Pointer()
+			r2RT.ReleaseCallData()
+			return m1, string(j1), string(j2), same
+		}
+
+		// I01: expanded_unwritten preserves exact int64, nil tags, and map identity.
+		for _, tc := range []struct {
+			name string
+			hook string
+			raw  string
+		}{
+			{"obj", "readExtraOk", `{"ok":true}`},
+			{"arr", "readExtraArr0", `[1,2]`},
+			{"alias", "readExtraAlias", `{"ok":true}`},
+			{"nested", "readExtraNested", `{"nested":{"a":1}}`},
+			{"deleteMissing", "deleteMissing", `{"ok":true}`},
+			{"frozenStrict", "frozenStrict", `{"ok":true}`},
+		} {
+			t.Run("I01_"+tc.name, func(t *testing.T) {
+				in := map[string]any{"model": "chat", "id": int64(9007199254740993), "tags": []string(nil), "extra": json.RawMessage(tc.raw)}
+				m, _, _, same := callDouble(tc.hook, in, nil)
+				require.True(t, same, tc.name)
+				require.Equal(t, int64(9007199254740993), m["id"])
+				require.Nil(t, m["tags"].([]string))
+			})
+		}
+
+		// I02: explicit write of same JS Number (cold + hot after plain same-shape warmup).
+		plainH, _ := r2Mod.Hook("makePlain")
+		writeH, _ := r2Mod.Hook("writeSameNumID")
+		for w := 0; w < 1500; w++ {
+			if w%2 == 0 {
+				p, err := r2RT.Call(plainH)
+				require.NoError(t, err)
+				_, err = r2RT.Call(writeH, p)
+				require.NoError(t, err)
+			} else {
+				wi := map[string]any{"model": "chat", "id": int64(42), "tags": []string(nil), "extra": json.RawMessage(`{"ok":true}`)}
+				wa, err := r2RT.FromGo(wi)
+				require.NoError(t, err)
+				_, err = r2RT.Call(writeH, wa)
+				require.NoError(t, err)
+			}
+			r2RT.ReleaseCallData()
+		}
+		for _, hook := range []string{"writeSameNumID", "writeSelfID"} {
+			in := map[string]any{"model": "chat", "id": int64(9007199254740993), "tags": []string(nil), "extra": json.RawMessage(`{"ok":true}`)}
+			m, j1, _, same := callDouble(hook, in, nil)
+			require.False(t, same)
+			require.Contains(t, j1, `"id":9007199254740992`)
+			require.Equal(t, int64(9007199254740993), in["id"])
+			require.NotNil(t, m["tags"])
+		}
+
+		// I03: explicit numeric RawMessage replacement.
+		in3 := map[string]any{"model": "chat", "id": int64(9007199254740993), "tags": []string(nil), "extra": json.RawMessage("9007199254740993")}
+		_, j3, _, same3 := callDouble("replaceNumericRaw", in3, nil)
+		require.False(t, same3)
+		require.Contains(t, j3, `"extra":9007199254740992`)
+		require.Equal(t, "9007199254740993", string(in3["extra"].(json.RawMessage)))
+
+		// I04: equal-length valid buffer reuse (numeric and expanded object).
+		in4a := map[string]any{"model": "chat", "id": int64(9007199254740993), "tags": []string(nil), "extra": json.RawMessage([]byte("9007199254740992"))}
+		_, j4a, _, same4a := callDouble("readModel", in4a, []byte("9007199254740993"))
+		require.False(t, same4a)
+		require.Contains(t, j4a, `"extra":9007199254740992`)
+
+		in4b := map[string]any{"model": "chat", "id": int64(9007199254740993), "tags": []string(nil), "extra": json.RawMessage([]byte(`{"ok":true}`))}
+		_, j4b, _, same4b := callDouble("readExtraOk", in4b, []byte(`{"ok":null}`))
+		require.False(t, same4b)
+		require.Contains(t, j4b, `"extra":{"ok":true}`)
+
+		// I05: typed map[string][]string nil vs explicit [] and push+pop.
+		for _, hook := range []string{"setTypedEmpty", "pushPopTyped"} {
+			in5 := map[string]any{
+				"model":   "chat",
+				"id":      int64(9007199254740993),
+				"tags":    []string(nil),
+				"extra":   json.RawMessage(`{"ok":true}`),
+				"headers": map[string][]string{"tags": nil},
+			}
+			_, j5, _, same5 := callDouble(hook, in5, nil)
+			require.False(t, same5)
+			require.Contains(t, j5, `"headers":{"tags":[]}`)
+			require.Nil(t, in5["headers"].(map[string][]string)["tags"])
+		}
+
+		// Alias writes on materialized RawMessage (direct and nested child).
+		inA1 := map[string]any{"model": "chat", "id": int64(9007199254740993), "tags": []string(nil), "extra": json.RawMessage(`{"ok":true}`)}
+		_, jA1, _, sameA1 := callDouble("aliasWriteRaw", inA1, nil)
+		require.False(t, sameA1)
+		require.Contains(t, jA1, `"extra":{"ok":false}`)
+		require.Equal(t, `{"ok":true}`, string(inA1["extra"].(json.RawMessage)))
+
+		inA2 := map[string]any{"model": "chat", "id": int64(9007199254740993), "tags": []string(nil), "extra": json.RawMessage(`{"nested":{"a":1}}`)}
+		_, jA2, _, sameA2 := callDouble("aliasWriteRawNested", inA2, nil)
+		require.False(t, sameA2)
+		require.Contains(t, jA2, `"extra":{"nested":{"a":2}}`)
+		require.Equal(t, `{"nested":{"a":1}}`, string(inA2["extra"].(json.RawMessage)))
+	})
 }

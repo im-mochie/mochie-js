@@ -422,6 +422,7 @@ func (o *Object) arraySetLength(r *Realm, desc PropertyDescriptor) (bool, error)
 		if !o.applyLengthAttrs(desc, &cur) {
 			return false, nil
 		}
+		o.markHostDirty()
 		o.setArrayLen(newLen)
 		return true, nil
 	}
@@ -435,7 +436,11 @@ func (o *Object) arraySetLength(r *Realm, desc PropertyDescriptor) (bool, error)
 	if !ValidateAndApplyPropertyDescriptor(r, nil, lengthKey, o.IsExtensible(), check, &cur) {
 		return false, nil
 	}
+	oldLen := o.arrayLen()
 	ok := o.truncate(r, newLen)
+	if ok || o.arrayLen() != oldLen {
+		o.markHostDirty()
+	}
 	if !newWritable {
 		o.setLengthReadOnly()
 	}
