@@ -1001,7 +1001,7 @@ func (f *fsys) copyFile(from, to string, excl bool) error {
 	}
 	if info.IsDir() {
 		if !f.win32 && runtime.GOOS == "darwin" {
-			return syscall.ENOTSUP
+			return eNOTSUP
 		}
 		return syscall.EISDIR
 	}
