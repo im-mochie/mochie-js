@@ -1,0 +1,50 @@
+{
+  "target": "mochie-js/interop_fidelity",
+  "mutants": [
+    {
+      "id": "m1_no_raw_match_baseline",
+      "file": "engine/hostlazy.go",
+      "killed": true,
+      "failing_vectors": 9,
+      "sample": "FAIL ro_id42_raw1_read: mode=SNAPSHOT want RETURN_ORIG_GO; tags=EMPTY_ARRAY want NULL"
+    },
+    {
+      "id": "m2_always_return_original",
+      "file": "engine/hostlazy.go",
+      "killed": true,
+      "failing_vectors": 10,
+      "sample": "FAIL mut_big_raw_replace_model: mode=RETURN_ORIG_GO want SNAPSHOT_EXPORT; model=\"chat\" want \"chat-v2\"; id=9007199254740993 want 9007199254740992; tags=NULL want EMPTY_ARRAY"
+    },
+    {
+      "id": "m3_always_snapshot_on_read",
+      "file": "engine/hostlazy.go",
+      "killed": true,
+      "failing_vectors": 11,
+      "sample": "FAIL ro_id42_raw0_read: mode=SNAPSHOT want RETURN_ORIG_GO; tags=EMPTY_ARRAY want NULL"
+    },
+    {
+      "id": "m4_collapse_nil_slice_and_empty_array",
+      "file": "engine/hostlazy.go",
+      "killed": true,
+      "failing_vectors": 2,
+      "sample": "FAIL mut_big_raw_set_tags_empty: mode=RETURN_ORIG_GO want SNAPSHOT_EXPORT; id=9007199254740993 want 9007199254740992; tags=NULL want EMPTY_ARRAY"
+    },
+    {
+      "id": "m5_ignore_raw_host_mutation",
+      "file": "engine/hostlazy.go",
+      "killed": true,
+      "failing_vectors": 1,
+      "sample": "FAIL reuse_raw_buffer_after_read: mode=RETURN_ORIG_GO want SNAPSHOT_PRESERVE_RAW_COPY; id=9007199254740993 want 9007199254740992; tags=NULL want EMPTY_ARRAY; extra marshal err: json: error calling MarshalJSON for type *jsontext.Value: unexpected end of JSON input"
+    },
+    {
+      "id": "m6_ignore_delete_count_mismatch",
+      "file": "engine/hostlazy.go",
+      "killed": true,
+      "failing_vectors": 2,
+      "sample": "FAIL mut_big_raw_delete_tags: mode=RETURN_ORIG_GO want SNAPSHOT_EXPORT; id=9007199254740993 want 9007199254740992; tags=NULL want ABSENT"
+    }
+  ],
+  "total": 6,
+  "killed": 6,
+  "kill_rate": 1.0
+}

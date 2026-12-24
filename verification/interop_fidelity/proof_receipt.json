@@ -1,0 +1,42 @@
+{
+  "target": "mochie-js/interop_fidelity",
+  "crate": "interop_fidelity",
+  "timestamp": "2026-12-24T06:58:49.772140+00:00",
+  "total_functions": 5,
+  "postconditions": 27,
+  "escapes": 0,
+  "hashes": {
+    "BUILD.bazel": "7ea7f0171a6574e9457cc650c2414aa6eb9d9669601c7089818e43bf6a5049bd",
+    "src/main.rt": "121db4e83d657dfcef21a724bfd923efd80fb927c87dee366a0d991ffb5fc107",
+    "proofs/Lib.antt": "b510b8cf4edabe0bf22d3006b57470800382f56961590e5572493810c38efc7d"
+  },
+  "negative_controls": [
+    {
+      "id": "nc01_snapshot_on_raw_read",
+      "fn": "classify_export",
+      "killed": true
+    },
+    {
+      "id": "nc02_ignore_host_raw_mutation",
+      "fn": "classify_export",
+      "killed": true
+    },
+    {
+      "id": "nc03_collapse_set_empty_to_null",
+      "fn": "export_tags_kind",
+      "killed": true
+    },
+    {
+      "id": "nc04_ignore_delete_tags",
+      "fn": "export_tags_kind",
+      "killed": true
+    },
+    {
+      "id": "nc05_round_big_int_on_readonly",
+      "fn": "export_id_kind",
+      "killed": true
+    }
+  ],
+  "all_negative_controls_killed": true,
+  "rattle_root": "/home/joker/.local/opt/rattle-dev/upstream/rattle"
+}

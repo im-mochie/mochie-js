@@ -1,0 +1,163 @@
+// mochie-js Priority #1 (A1): Go <-> JS Interop Fidelity Contract
+//
+// Models FromGo -> Call -> ToGo -> ToGo (re-export) on an object holding:
+//   - model: string ("chat" -> optionally replaced with "chat-v2")
+//   - id: int64 (0 = small int 42, 1 = big int64 9007199254740993)
+//   - tags: []string (orig_tags_nil_slice: 1 = nil slice, 0 = empty non-nil slice)
+//   - extra: optional json.RawMessage object
+//
+// tags_op:
+//   0 = untouched
+//   1 = delete x.tags
+//   2 = x.tags = null
+//   3 = x.tags = []
+//
+// raw_state:
+//   0 = none
+//   1 = unread placeholder matching host bytes
+//   2 = unread placeholder after host mutated its source buffer
+//   3 = materialized and unchanged
+//   4 = materialized and modified (nested write)
+//   5 = replaced with new JS value
+//
+// export_mode:
+//   0 = RETURN_ORIG_GO
+//   1 = SNAPSHOT_EXPORT
+//   2 = SNAPSHOT_PRESERVE_RAW_COPY
+//
+// tags_json_kind:
+//   0 = ABSENT, 1 = NULL, 2 = EMPTY_ARRAY
+//
+// out_id_kind:
+//   0 = SMALL_INT, 1 = EXACT_INT64, 2 = JS_ROUNDED
+//
+// raw_source:
+//   0 = NONE, 1 = ORIG_HOST_RAW, 2 = IMMUTABLE_COPY, 3 = JS_STATE
+
+// 1. Export Mode Classification
+#[total]
+pub fn classify_export(
+    model_modified: u64,
+    tags_op: u64,
+    raw_state: u64,
+    id_written: u64
+) -> u64
+    ensures { (model_modified ≡ 0) × (tags_op ≡ 0) × (raw_state ≡ 0) × (id_written ≡ 0) → result ≡ 0 }
+    ensures { (model_modified ≡ 0) × (tags_op ≡ 0) × (raw_state ≡ 1) × (id_written ≡ 0) → result ≡ 0 }
+    ensures { (raw_state ≡ 2) → result ≡ 2 }
+    ensures { (model_modified ≡ 1) × (¬ (raw_state ≡ 2)) → result ≡ 1 }
+    ensures { (tags_op ≡ 1) × (¬ (raw_state ≡ 2)) → result ≡ 1 }
+    ensures { (tags_op ≡ 2) × (¬ (raw_state ≡ 2)) → result ≡ 1 }
+    ensures { (tags_op ≡ 3) × (¬ (raw_state ≡ 2)) → result ≡ 1 }
+    ensures { (id_written ≡ 1) × (¬ (raw_state ≡ 2)) → result ≡ 1 }
+    ensures { (raw_state ≡ 4) → result ≡ 1 }
+    ensures { (raw_state ≡ 5) → result ≡ 1 }
+{
+    if raw_state == 2 {
+        2
+    } else if (model_modified == 0) & (tags_op == 0) & ((raw_state == 0) | (raw_state == 1)) & (id_written == 0) {
+        0
+    } else {
+        1
+    }
+}
+
+// 2. Tags Export Representation (MISSING vs NULL vs EMPTY_ARRAY)
+#[total]
+pub fn export_tags_kind(
+    export_mode: u64,
+    orig_tags_nil_slice: u64,
+    tags_op: u64
+) -> u64
+    ensures { (export_mode ≡ 0) × (orig_tags_nil_slice ≡ 1) → result ≡ 1 }
+    ensures { (export_mode ≡ 0) × (orig_tags_nil_slice ≡ 0) → result ≡ 2 }
+    ensures { (¬ (export_mode ≡ 0)) × (tags_op ≡ 1) → result ≡ 0 }
+    ensures { (¬ (export_mode ≡ 0)) × (tags_op ≡ 2) → result ≡ 1 }
+    ensures { (¬ (export_mode ≡ 0)) × (tags_op ≡ 3) → result ≡ 2 }
+    ensures { (¬ (export_mode ≡ 0)) × (tags_op ≡ 0) → result ≡ 2 }
+{
+    if export_mode == 0 {
+        if orig_tags_nil_slice == 1 {
+            1
+        } else {
+            2
+        }
+    } else if tags_op == 1 {
+        0
+    } else if tags_op == 2 {
+        1
+    } else {
+        2
+    }
+}
+
+// 3. Exact Int64 Preservation vs JS Number Snapshot
+#[total]
+pub fn export_id_kind(
+    export_mode: u64,
+    orig_id_big: u64
+) -> u64
+    ensures { (orig_id_big ≡ 0) → result ≡ 0 }
+    ensures { (orig_id_big ≡ 1) × (export_mode ≡ 0) → result ≡ 1 }
+    ensures { (orig_id_big ≡ 1) × (¬ (export_mode ≡ 0)) → result ≡ 2 }
+{
+    if orig_id_big == 0 {
+        0
+    } else if export_mode == 0 {
+        1
+    } else {
+        2
+    }
+}
+
+// 4. RawMessage Source Isolation (never return mutated host buffer)
+#[total]
+pub fn export_raw_source(
+    export_mode: u64,
+    raw_state: u64
+) -> u64
+    ensures { (raw_state ≡ 0) → result ≡ 0 }
+    ensures { (export_mode ≡ 0) × (raw_state ≡ 1) → result ≡ 1 }
+    ensures { (raw_state ≡ 2) → result ≡ 2 }
+    ensures { (¬ (export_mode ≡ 0)) × (raw_state ≡ 1) → result ≡ 2 }
+    ensures { (¬ (export_mode ≡ 0)) × (3 ≤ raw_state) → result ≡ 3 }
+{
+    if raw_state == 0 {
+        0
+    } else if raw_state == 2 {
+        2
+    } else if export_mode == 0 {
+        if raw_state == 1 {
+            1
+        } else {
+            3
+        }
+    } else if raw_state == 1 {
+        2
+    } else {
+        3
+    }
+}
+
+// 5. Re-Export Idempotence
+#[total]
+pub fn re_export_mode(
+    export_mode: u64,
+    raw_state: u64
+) -> u64
+    ensures { (raw_state ≡ 2) × (export_mode ≡ 2) → result ≡ 2 }
+    ensures { (¬ (raw_state ≡ 2)) → result ≡ export_mode }
+    ensures { result ≡ export_mode }
+{
+    if raw_state == 2 {
+        if export_mode == 2 {
+            2
+        } else {
+            export_mode
+        }
+    } else {
+        export_mode
+    }
+}
+
+pub fn main() {}

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"strconv"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -138,12 +139,15 @@ type hostCounts struct {
 }
 
 // The Go slice types a host array node converts (hostSliceKind); a
-// json.RawMessage is the text of an array (hostraw.go).
+// json.RawMessage is the text of an array (hostraw.go). hostSliceNil marks
+// an ordinary (non-placeholder) empty array materialized from a nil Go slice
+// so hostUnchanged distinguishes it from an explicit JS `[]` assignment.
 const (
 	hostSliceAny uint8 = 1 + iota
 	hostSliceString
 	hostSliceMaps
 	hostSliceRaw
+	hostSliceNil
 )
 
 // Chunk sizing: a chunk holds exactly what the recent periods predict the
@@ -397,7 +401,7 @@ func (h *hostHeap) child(v any) (Value, error) {
 	case map[string]any:
 		return h.mapChild(x), nil
 	case []any:
-		return h.sliceChild(v, hostSliceAny, len(x)), nil
+		return h.sliceChild(v, hostSliceAny, len(x), x == nil), nil
 	case float64:
 		return NumberValue(x), nil
 	case bool:
@@ -421,9 +425,9 @@ func (h *hostHeap) child(v any) (Value, error) {
 		}
 		return ObjectValue(h.mapNode(h.object(), kindHostLists, v)), nil
 	case []string:
-		return h.sliceChild(v, hostSliceString, len(x)), nil
+		return h.sliceChild(v, hostSliceString, len(x), x == nil), nil
 	case []map[string]any:
-		return h.sliceChild(v, hostSliceMaps, len(x)), nil
+		return h.sliceChild(v, hostSliceMaps, len(x), x == nil), nil
 	}
 	return h.r.fromGoOther(v, h)
 }
@@ -441,10 +445,14 @@ func (h *hostHeap) mapChild(m map[string]any) Value {
 }
 
 // sliceChild converts a slice child already boxed in v.
-func (h *hostHeap) sliceChild(v any, kind uint8, n int) Value {
+func (h *hostHeap) sliceChild(v any, kind uint8, n int, isNil bool) Value {
 	a := h.array()
 	if n == 0 {
-		return ObjectValue(h.r.initArray(a, nil, 0))
+		o := h.r.initArray(a, nil, 0)
+		if isNil {
+			o.setHostSliceKind(hostSliceNil)
+		}
+		return ObjectValue(o)
 	}
 	return ObjectValue(h.sliceNode(a, v, kind, n))
 }
@@ -940,14 +948,73 @@ func hostValueMatches(v Value, e any) bool {
 	case map[string][]string:
 		return hostContainerMatches(v, e, len(x), x == nil, false)
 	case []any:
+		if x == nil {
+			return hostNilSliceMatches(v)
+		}
 		return hostContainerMatches(v, e, len(x), false, true)
 	case []string:
+		if x == nil {
+			return hostNilSliceMatches(v)
+		}
 		return hostContainerMatches(v, e, len(x), false, true)
 	case []map[string]any:
+		if x == nil {
+			return hostNilSliceMatches(v)
+		}
 		return hostContainerMatches(v, e, len(x), false, true)
+	case json.RawMessage:
+		return hostRawMatches(v, x)
 	}
 	want, ok, err := scalarFromGo(e)
 	return ok && err == nil && v == want
+}
+
+// hostNilSliceMatches reports whether v is still the empty array materialized
+// from a nil Go slice (distinct from a JS `[]` assignment).
+func hostNilSliceMatches(v Value) bool {
+	if !v.IsObject() {
+		return false
+	}
+	c := v.AsObject()
+	if c.flags&flagHostNode != 0 || c.hostSliceKind() != hostSliceNil {
+		return false
+	}
+	if c.elemLen() != 0 || c.dictTable() != nil && len(c.dictTable().sparse) != 0 {
+		return false
+	}
+	return c.class == ClassArray && c.arrayLen() == 0
+}
+
+// hostRawMatches reports whether v still matches an untouched json.RawMessage
+// entry whose copied bytes equal x (detecting host buffer reuse).
+func hostRawMatches(v Value, x json.RawMessage) bool {
+	if x == nil {
+		return v.IsNull()
+	}
+	if t, ok := unreadRawText(v); ok {
+		return bytes.Equal(rawBytes(t), x)
+	}
+	s := bytesToString(x)
+	i := jsonSkipSpace(s, 0)
+	if i >= len(s) {
+		return false
+	}
+	if (s[i] == '{' || s[i] == '[') && len(s) <= maxStringLength {
+		if n, ok := jsonCheck(s, i); ok && n == 0 {
+			return hostContainerMatches(v, nil, 0, false, s[i] == '[')
+		}
+		return false
+	}
+	if j, ok := jsonCheckLiteral(s, i, "null"); ok && jsonSkipSpace(s, j) == len(s) {
+		return v.IsNull()
+	}
+	if j, ok := jsonCheckLiteral(s, i, "true"); ok && jsonSkipSpace(s, j) == len(s) {
+		return v == Bool(true)
+	}
+	if j, ok := jsonCheckLiteral(s, i, "false"); ok && jsonSkipSpace(s, j) == len(s) {
+		return v == Bool(false)
+	}
+	return false
 }
 
 // hostContainerMatches matches a child container: null for a nil map, an
@@ -972,7 +1039,7 @@ func hostContainerMatches(v Value, e any, n int, isNil, isArray bool) bool {
 		return false
 	}
 	if isArray {
-		return c.class == ClassArray && c.arrayLen() == 0
+		return c.class == ClassArray && c.arrayLen() == 0 && c.hostSliceKind() != hostSliceNil
 	}
 	return c.class == ClassObject && c.flags&flagDict == 0 && c.shape.count == 0
 }

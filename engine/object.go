@@ -304,8 +304,15 @@ func (o *Object) funcData() *FunctionData {
 // arrayLen returns the length of a ClassArray object.
 func (o *Object) arrayLen() uint32 { return o.aux }
 
-// setArrayLen sets the length of a ClassArray object.
-func (o *Object) setArrayLen(n uint32) { o.aux = n }
+// setArrayLen sets the length of a ClassArray object, clearing any nil-slice
+// origin marker so later length mutations (such as push followed by pop) no
+// longer export as the original Go nil slice.
+func (o *Object) setArrayLen(n uint32) {
+	if o.flags&flagHostNode == 0 && o.hostSliceKind() == hostSliceNil {
+		o.setHostSliceKind(0)
+	}
+	o.aux = n
+}
 
 // lengthWritable reports whether the length of a ClassArray object is
 // writable.

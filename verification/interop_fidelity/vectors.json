@@ -1,0 +1,560 @@
+{
+  "count": 25,
+  "oracle": "python-independent-reference",
+  "schema": "mochie-js.interop_fidelity.v1",
+  "target": "FromGo->Call->ToGo",
+  "vectors": [
+    {
+      "expected": {
+        "export_mode": "RETURN_ORIG_GO",
+        "extra_json": null,
+        "id": "42",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "42",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "NULL"
+      },
+      "input": {
+        "has_raw": false,
+        "id": 42,
+        "name": "ro_id42_raw0_pass",
+        "op": "pass",
+        "orig_tags_nil_slice": true,
+        "raw_text": ""
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "RETURN_ORIG_GO",
+        "extra_json": null,
+        "id": "42",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "42",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "NULL"
+      },
+      "input": {
+        "has_raw": false,
+        "id": 42,
+        "name": "ro_id42_raw0_read",
+        "op": "read",
+        "orig_tags_nil_slice": true,
+        "raw_text": ""
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "RETURN_ORIG_GO",
+        "extra_json": "{\"ok\":true}",
+        "id": "42",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "42",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "NULL"
+      },
+      "input": {
+        "has_raw": true,
+        "id": 42,
+        "name": "ro_id42_raw1_pass",
+        "op": "pass",
+        "orig_tags_nil_slice": true,
+        "raw_text": "{\"ok\":true}"
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "RETURN_ORIG_GO",
+        "extra_json": "{\"ok\":true}",
+        "id": "42",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "42",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "NULL"
+      },
+      "input": {
+        "has_raw": true,
+        "id": 42,
+        "name": "ro_id42_raw1_read",
+        "op": "read",
+        "orig_tags_nil_slice": true,
+        "raw_text": "{\"ok\":true}"
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "RETURN_ORIG_GO",
+        "extra_json": null,
+        "id": "9007199254740993",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "9007199254740993",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "NULL"
+      },
+      "input": {
+        "has_raw": false,
+        "id": 9007199254740993,
+        "name": "ro_id9007199254740993_raw0_pass",
+        "op": "pass",
+        "orig_tags_nil_slice": true,
+        "raw_text": ""
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "RETURN_ORIG_GO",
+        "extra_json": null,
+        "id": "9007199254740993",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "9007199254740993",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "NULL"
+      },
+      "input": {
+        "has_raw": false,
+        "id": 9007199254740993,
+        "name": "ro_id9007199254740993_raw0_read",
+        "op": "read",
+        "orig_tags_nil_slice": true,
+        "raw_text": ""
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "RETURN_ORIG_GO",
+        "extra_json": "{\"ok\":true}",
+        "id": "9007199254740993",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "9007199254740993",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "NULL"
+      },
+      "input": {
+        "has_raw": true,
+        "id": 9007199254740993,
+        "name": "ro_id9007199254740993_raw1_pass",
+        "op": "pass",
+        "orig_tags_nil_slice": true,
+        "raw_text": "{\"ok\":true}"
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "RETURN_ORIG_GO",
+        "extra_json": "{\"ok\":true}",
+        "id": "9007199254740993",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "9007199254740993",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "NULL"
+      },
+      "input": {
+        "has_raw": true,
+        "id": 9007199254740993,
+        "name": "ro_id9007199254740993_raw1_read",
+        "op": "read",
+        "orig_tags_nil_slice": true,
+        "raw_text": "{\"ok\":true}"
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "RETURN_ORIG_GO",
+        "extra_json": "{}",
+        "id": "9007199254740993",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "9007199254740993",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "NULL"
+      },
+      "input": {
+        "has_raw": true,
+        "id": 9007199254740993,
+        "name": "ro_big_raw_empty_obj",
+        "op": "read",
+        "orig_tags_nil_slice": true,
+        "raw_text": "{}"
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "RETURN_ORIG_GO",
+        "extra_json": "[]",
+        "id": "9007199254740993",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "9007199254740993",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "NULL"
+      },
+      "input": {
+        "has_raw": true,
+        "id": 9007199254740993,
+        "name": "ro_big_raw_empty_arr",
+        "op": "read",
+        "orig_tags_nil_slice": true,
+        "raw_text": "[]"
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "RETURN_ORIG_GO",
+        "extra_json": "[1,2]",
+        "id": "9007199254740993",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "9007199254740993",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "NULL"
+      },
+      "input": {
+        "has_raw": true,
+        "id": 9007199254740993,
+        "name": "ro_big_raw_arr",
+        "op": "read",
+        "orig_tags_nil_slice": true,
+        "raw_text": "[1,2]"
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "RETURN_ORIG_GO",
+        "extra_json": "null",
+        "id": "9007199254740993",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "9007199254740993",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "NULL"
+      },
+      "input": {
+        "has_raw": true,
+        "id": 9007199254740993,
+        "name": "ro_big_raw_null_lit",
+        "op": "read",
+        "orig_tags_nil_slice": true,
+        "raw_text": "null"
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "RETURN_ORIG_GO",
+        "extra_json": "true",
+        "id": "9007199254740993",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "9007199254740993",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "NULL"
+      },
+      "input": {
+        "has_raw": true,
+        "id": 9007199254740993,
+        "name": "ro_big_raw_true_lit",
+        "op": "read",
+        "orig_tags_nil_slice": true,
+        "raw_text": "true"
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "RETURN_ORIG_GO",
+        "extra_json": "false",
+        "id": "9007199254740993",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "9007199254740993",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "NULL"
+      },
+      "input": {
+        "has_raw": true,
+        "id": 9007199254740993,
+        "name": "ro_big_raw_false_lit",
+        "op": "read",
+        "orig_tags_nil_slice": true,
+        "raw_text": "false"
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "RETURN_ORIG_GO",
+        "extra_json": "{\"ok\":true}",
+        "id": "9007199254740993",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "9007199254740993",
+        "orig_map_model": "chat",
+        "orig_map_tags": "EMPTY_ARRAY",
+        "re_export_identical": true,
+        "tags": "EMPTY_ARRAY"
+      },
+      "input": {
+        "has_raw": true,
+        "id": 9007199254740993,
+        "name": "ro_big_raw_nonnil_empty_tags",
+        "op": "read",
+        "orig_tags_nil_slice": false,
+        "raw_text": "{\"ok\":true}"
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "SNAPSHOT_EXPORT",
+        "extra_json": "{\"ok\":true}",
+        "id": "9007199254740992",
+        "js_reads_copied_raw": null,
+        "model": "chat-v2",
+        "orig_map_id": "9007199254740993",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "EMPTY_ARRAY"
+      },
+      "input": {
+        "has_raw": true,
+        "id": 9007199254740993,
+        "name": "mut_big_raw_replace_model",
+        "op": "replace_model",
+        "orig_tags_nil_slice": true,
+        "raw_text": "{\"ok\":true}"
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "SNAPSHOT_EXPORT",
+        "extra_json": "{\"ok\":true}",
+        "id": "9007199254740992",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "9007199254740993",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "ABSENT"
+      },
+      "input": {
+        "has_raw": true,
+        "id": 9007199254740993,
+        "name": "mut_big_raw_delete_tags",
+        "op": "delete_tags",
+        "orig_tags_nil_slice": true,
+        "raw_text": "{\"ok\":true}"
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "SNAPSHOT_EXPORT",
+        "extra_json": "{\"ok\":true}",
+        "id": "9007199254740992",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "9007199254740993",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "NULL"
+      },
+      "input": {
+        "has_raw": true,
+        "id": 9007199254740993,
+        "name": "mut_big_raw_set_tags_null",
+        "op": "set_tags_null",
+        "orig_tags_nil_slice": true,
+        "raw_text": "{\"ok\":true}"
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "SNAPSHOT_EXPORT",
+        "extra_json": "{\"ok\":true}",
+        "id": "9007199254740992",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "9007199254740993",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "EMPTY_ARRAY"
+      },
+      "input": {
+        "has_raw": true,
+        "id": 9007199254740993,
+        "name": "mut_big_raw_set_tags_empty",
+        "op": "set_tags_empty",
+        "orig_tags_nil_slice": true,
+        "raw_text": "{\"ok\":true}"
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "SNAPSHOT_EXPORT",
+        "extra_json": "{\"ok\":false}",
+        "id": "9007199254740992",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "9007199254740993",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "EMPTY_ARRAY"
+      },
+      "input": {
+        "has_raw": true,
+        "id": 9007199254740993,
+        "name": "mut_big_raw_write_nested_raw",
+        "op": "write_nested_raw",
+        "orig_tags_nil_slice": true,
+        "raw_text": "{\"ok\":true}"
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "SNAPSHOT_EXPORT",
+        "extra_json": "{\"replaced\":1}",
+        "id": "9007199254740992",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "9007199254740993",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "EMPTY_ARRAY"
+      },
+      "input": {
+        "has_raw": true,
+        "id": 9007199254740993,
+        "name": "mut_big_raw_replace_raw",
+        "op": "replace_raw",
+        "orig_tags_nil_slice": true,
+        "raw_text": "{\"ok\":true}"
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "SNAPSHOT_PRESERVE_RAW_COPY",
+        "extra_json": "{\"ok\":true}",
+        "id": "9007199254740992",
+        "js_reads_copied_raw": true,
+        "model": "chat",
+        "orig_map_id": "9007199254740993",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "EMPTY_ARRAY"
+      },
+      "input": {
+        "has_raw": true,
+        "id": 9007199254740993,
+        "name": "reuse_raw_buffer_after_read",
+        "op": "reuse_raw_buffer",
+        "orig_tags_nil_slice": true,
+        "raw_after": "{\"ok\":false}",
+        "raw_text": "{\"ok\":true}"
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "SNAPSHOT_EXPORT",
+        "extra_json": "{\"ok\":true}",
+        "id": "99",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "42",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "EMPTY_ARRAY"
+      },
+      "input": {
+        "has_raw": true,
+        "id": 42,
+        "name": "mut_write_id",
+        "op": "write_id",
+        "orig_tags_nil_slice": true,
+        "raw_text": "{\"ok\":true}",
+        "write_id_val": 99
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "SNAPSHOT_EXPORT",
+        "extra_json": null,
+        "id": "9007199254740992",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "9007199254740993",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "ABSENT"
+      },
+      "input": {
+        "has_raw": false,
+        "id": 9007199254740993,
+        "name": "mut_noraw_delete_tags",
+        "op": "delete_tags",
+        "orig_tags_nil_slice": true,
+        "raw_text": ""
+      }
+    },
+    {
+      "expected": {
+        "export_mode": "SNAPSHOT_EXPORT",
+        "extra_json": null,
+        "id": "42",
+        "js_reads_copied_raw": null,
+        "model": "chat",
+        "orig_map_id": "42",
+        "orig_map_model": "chat",
+        "orig_map_tags": "NULL",
+        "re_export_identical": true,
+        "tags": "EMPTY_ARRAY"
+      },
+      "input": {
+        "has_raw": false,
+        "id": 42,
+        "name": "mut_noraw_set_tags_empty",
+        "op": "set_tags_empty",
+        "orig_tags_nil_slice": true,
+        "raw_text": ""
+      }
+    }
+  ]
+}

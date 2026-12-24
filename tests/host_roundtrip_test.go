@@ -1,0 +1,180 @@
+package tests
+
+import (
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"testing"
+
+	"github.com/MoeForge/moejs"
+	"github.com/stretchr/testify/require"
+)
+
+// TestHostRoundTripFidelity verifies Priority #1 (A1): read-only plugins
+// preserve untouched nil slices, exact int64 IDs (> 2^53), and json.RawMessage
+// payloads, while real writes, deletes, nested updates, empty-array writes,
+// and host RawMessage buffer reuse behave faithfully.
+func TestHostRoundTripFidelity(t *testing.T) {
+	const src = `
+export function pass(x) { return x; }
+export function read(x) {
+	if (x.model !== "chat") throw new Error("unexpected model");
+	return x;
+}
+export function replaceModel(x) { x.model = "chat-v2"; return x; }
+export function deleteTags(x) { delete x.tags; return x; }
+export function setTagsNull(x) { x.tags = null; return x; }
+export function setTagsEmpty(x) { x.tags = []; return x; }
+export function pushPopTags(x) { x.tags.push("a"); x.tags.pop(); return x; }
+export function writeNestedRaw(x) { x.extra.ok = false; return x; }
+export function readExtraOk(x) { return x.extra.ok; }
+`
+	mod, err := moejs.Compile("host_roundtrip.js", src)
+	require.NoError(t, err)
+	rt := moejs.NewRuntime(moejs.Options{})
+	require.NoError(t, rt.Load(mod))
+
+	t.Run("ReadOnlyMatrix8PlusReExport", func(t *testing.T) {
+		for _, id := range []int64{42, 9007199254740993} {
+			for _, raw := range []bool{false, true} {
+				for _, hookName := range []string{"pass", "read"} {
+					name := fmt.Sprintf("id=%d/raw=%v/hook=%s", id, raw, hookName)
+					t.Run(name, func(t *testing.T) {
+						input := map[string]any{"model": "chat", "id": id, "tags": []string(nil)}
+						if raw {
+							input["extra"] = json.RawMessage(`{"ok":true}`)
+						}
+						wantJSON, err := json.Marshal(input)
+						require.NoError(t, err)
+
+						hook, err := mod.Hook(hookName)
+						require.NoError(t, err)
+						arg, err := rt.FromGo(input)
+						require.NoError(t, err)
+						res, err := rt.Call(hook, arg)
+						require.NoError(t, err)
+
+						g1, err := rt.ToGo(res)
+						require.NoError(t, err)
+						g2, err := rt.ToGo(res)
+						require.NoError(t, err)
+
+						require.Equal(t, reflect.ValueOf(input).Pointer(), reflect.ValueOf(g1).Pointer())
+						require.Equal(t, reflect.ValueOf(input).Pointer(), reflect.ValueOf(g2).Pointer())
+
+						got1, err := json.Marshal(g1)
+						require.NoError(t, err)
+						got2, err := json.Marshal(g2)
+						require.NoError(t, err)
+						require.Equal(t, string(wantJSON), string(got1))
+						require.Equal(t, string(wantJSON), string(got2))
+						rt.ReleaseCallData()
+					})
+				}
+			}
+		}
+	})
+
+	t.Run("MutationsDistinguishAbsentNullEmptyAndNested", func(t *testing.T) {
+		makeInput := func() map[string]any {
+			return map[string]any{
+				"model": "chat",
+				"id":    int64(9007199254740993),
+				"tags":  []string(nil),
+				"extra": json.RawMessage(`{"ok":true}`),
+			}
+		}
+
+		callAndExport := func(hookName string, input map[string]any) map[string]any {
+			hook, err := mod.Hook(hookName)
+			require.NoError(t, err)
+			arg, err := rt.FromGo(input)
+			require.NoError(t, err)
+			res, err := rt.Call(hook, arg)
+			require.NoError(t, err)
+			g, err := rt.ToGo(res)
+			require.NoError(t, err)
+			rt.ReleaseCallData()
+			m, ok := g.(map[string]any)
+			require.True(t, ok)
+			return m
+		}
+
+		in := makeInput()
+		out := callAndExport("replaceModel", in)
+		require.Equal(t, "chat-v2", out["model"])
+		require.Equal(t, "chat", in["model"], "original Go map must not be mutated")
+
+		in = makeInput()
+		out = callAndExport("deleteTags", in)
+		_, exists := out["tags"]
+		require.False(t, exists, "deleted key must be absent")
+		_, origExists := in["tags"]
+		require.True(t, origExists)
+
+		in = makeInput()
+		out = callAndExport("setTagsNull", in)
+		v, exists := out["tags"]
+		require.True(t, exists)
+		require.Nil(t, v)
+
+		in = makeInput()
+		out = callAndExport("setTagsEmpty", in)
+		v, exists = out["tags"]
+		require.True(t, exists)
+		arr, ok := v.([]any)
+		require.True(t, ok, "explicit [] must export as non-nil empty slice, got %T", v)
+		require.Empty(t, arr)
+
+		in = makeInput()
+		out = callAndExport("pushPopTags", in)
+		arr, ok = out["tags"].([]any)
+		require.True(t, ok, "push+pop on nil slice must not collapse back to nil slice")
+		require.Empty(t, arr)
+
+		in = makeInput()
+		out = callAndExport("writeNestedRaw", in)
+		extra, ok := out["extra"].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, false, extra["ok"])
+		require.Equal(t, `{"ok":true}`, string(in["extra"].(json.RawMessage)))
+	})
+
+	t.Run("RawBufferReusePreservesCopiedText", func(t *testing.T) {
+		raw := json.RawMessage([]byte(`{"ok":true}`))
+		input := map[string]any{
+			"model": "chat",
+			"id":    int64(9007199254740993),
+			"tags":  []string(nil),
+			"extra": raw,
+		}
+		readHook, err := mod.Hook("read")
+		require.NoError(t, err)
+		extraHook, err := mod.Hook("readExtraOk")
+		require.NoError(t, err)
+		arg, err := rt.FromGo(input)
+		require.NoError(t, err)
+		res, err := rt.Call(readHook, arg)
+		require.NoError(t, err)
+
+		// Host overwrites raw bytes after container materialization.
+		copy(raw, []byte(`{"ok":false}`))
+
+		g, err := rt.ToGo(res)
+		require.NoError(t, err)
+		m, ok := g.(map[string]any)
+		require.True(t, ok)
+		require.NotEqual(t, reflect.ValueOf(input).Pointer(), reflect.ValueOf(m).Pointer(),
+			"must not return host map once host mutated RawMessage bytes")
+		b, err := json.Marshal(m["extra"])
+		require.NoError(t, err)
+		require.Equal(t, `{"ok":true}`, string(b))
+
+		extraVal, err := rt.Call(extraHook, res)
+		require.NoError(t, err)
+		extraOK, err := rt.ToGo(extraVal)
+		require.NoError(t, err)
+		require.Equal(t, true, extraOK)
+		rt.ReleaseCallData()
+	})
+}
