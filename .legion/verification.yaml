@@ -20,7 +20,7 @@ verifiers:
     repo: "."
     runner: local
     command: "python3 -B verification/request_body_proxy/verify.py"
-    timeout_sec: 600
+    timeout_sec: 900
     spec_version: "request-body-proxy-v1.0"
     replay_target: REAL_IMPL
 rules:
@@ -36,7 +36,12 @@ rules:
       - host-budgets
   - name: request-body-proxy
     match:
+      - "*.go"
+      - "engine/**"
+      - "eventloop/**"
       - "webapi/**"
+      - "go.mod"
+      - "go.sum"
       - "verification/request_body_proxy/**"
     verifiers:
       - request-body-proxy

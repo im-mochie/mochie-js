@@ -14,6 +14,27 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 SPEC_VERSION = "request-body-proxy-v1.0"
 
+EXPECTED_HASH_KEYS = {"BUILD.bazel", "proofs/Lib.antt", "src/main.rt"}
+EXPECTED_TEST_NAMES = (
+    "TestByteStreamTransferOwnership",
+    "TestRequestBodyTransferAndMatrix",
+    "TestRequestBodyTransferCancelPropagation",
+    "TestRequestBodyProxyClosureAndUnlock",
+    "TestRequestBodyDuplexAndModeValidation",
+)
+EXPECTED_MUTANT_IDS = {
+    "m01_no_pipe_pull_only",
+    "m02_drop_cancel_forward",
+    "m03_ignore_has_init_duplex",
+    "m04_allow_no_cors_new_stream",
+    "m05_allow_keepalive_new_stream",
+    "m06_allow_inherit_no_cors_stream",
+    "m07_force_has_src_true",
+    "m08_copy_bytes_flag",
+    "m09_double_read_duplex",
+    "m10_drop_error_reason",
+}
+
 
 def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -23,13 +44,17 @@ def check_frozen_design(d: Path) -> dict[str, Any]:
     receipt = json.loads((d / "proof_receipt.json").read_text(encoding="utf-8"))
     if receipt.get("status") != "PROVED" or receipt.get("escapes") != 0:
         raise RuntimeError(f"DESIGN_NOT_PROVED: {receipt.get('status')!r}")
-    if not receipt.get("all_negative_controls_killed"):
+    ncs = receipt.get("negative_controls")
+    if not isinstance(ncs, list) or len(ncs) < 11 or not receipt.get("all_negative_controls_killed"):
         raise RuntimeError("NEGATIVE_CONTROLS_INCOMPLETE")
-    for nc in receipt.get("negative_controls") or []:
+    for nc in ncs:
         if not nc.get("killed") or nc.get("failure_kind") != "ANTT_PROOF_FAILURE":
             raise RuntimeError(f"INVALID_NC: {nc!r}")
+    hashes = receipt.get("hashes")
+    if not isinstance(hashes, dict) or set(hashes.keys()) != EXPECTED_HASH_KEYS:
+        raise RuntimeError(f"INVALID_RECEIPT_HASH_KEYS: {sorted((hashes or {}).keys())}")
     rattle_dir = d / "rattle" / "request_body_proxy"
-    for rel, want in (receipt.get("hashes") or {}).items():
+    for rel, want in hashes.items():
         if sha256_file(rattle_dir / rel) != want:
             raise RuntimeError(f"DESIGN_DRIFT: {rel}")
     if sha256_file(d / "oracle.py") != receipt.get("oracle_sha256"):
@@ -51,7 +76,7 @@ def check_frozen_design(d: Path) -> dict[str, Any]:
 
     return {
         "vectors_sha256": vec_sha,
-        "cases": len(rows),
+        "design_vectors": len(rows),
         "oracle": json.loads(op.stdout.strip().splitlines()[-1]),
         "oracle_selftest": json.loads(st.stdout.strip().splitlines()[-1]),
     }
@@ -64,15 +89,18 @@ def main() -> int:
         design = check_frozen_design(d)
 
         gt = subprocess.run(
-            ["go", "test", "-count=1", "./webapi", "-run", "^(TestByteStream|TestRequestBody)"],
+            ["go", "test", "-v", "-count=1", "./webapi", "-run", "^(TestByteStream|TestRequestBody)"],
             cwd=target_repo,
             env={**os.environ, "GOWORK": "off"},
             capture_output=True,
             text=True,
-            timeout=180,
+            timeout=120,
         )
         if gt.returncode != 0:
             raise RuntimeError(f"GO_TEST_FAILED:\n{gt.stdout}\n{gt.stderr}")
+        missing_tests = [name for name in EXPECTED_TEST_NAMES if f"--- PASS: {name}" not in gt.stdout]
+        if missing_tests:
+            raise RuntimeError(f"MISSING_F1_TESTS: {missing_tests}")
 
         mut_proc = subprocess.run(
             [sys.executable, "-B", str(d / "mutants.py")],
@@ -80,12 +108,20 @@ def main() -> int:
             env={**os.environ, "GOWORK": "off"},
             capture_output=True,
             text=True,
-            timeout=600,
+            timeout=540,
         )
         if mut_proc.returncode != 0:
             raise RuntimeError(f"MUTANTS_FAILED:\n{mut_proc.stdout}\n{mut_proc.stderr}")
         mut = json.loads(mut_proc.stdout)
-        if mut.get("status") != "OK" or mut.get("survived") != 0 or mut.get("invalid") != 0:
+        killed_ids = {r.get("id") for r in (mut.get("results") or []) if r.get("status") == "KILLED"}
+        if (
+            mut.get("status") != "OK"
+            or mut.get("total") != len(EXPECTED_MUTANT_IDS)
+            or mut.get("killed") != len(EXPECTED_MUTANT_IDS)
+            or mut.get("survived") != 0
+            or mut.get("invalid") != 0
+            or killed_ids != EXPECTED_MUTANT_IDS
+        ):
             raise RuntimeError(f"MUTANTS_INCOMPLETE: {mut}")
 
         out = {
@@ -93,10 +129,10 @@ def main() -> int:
             "spec_version": SPEC_VERSION,
             "status": "PASS",
             "vectors_sha256": design["vectors_sha256"],
-            "cases": design["cases"],
+            "design_vectors": design["design_vectors"],
             "oracle": design["oracle"],
             "oracle_selftest": design["oracle_selftest"],
-            "go_tests": "PASS",
+            "go_tests": list(EXPECTED_TEST_NAMES),
             "mutants": mut,
         }
         print(json.dumps(out, indent=2, sort_keys=True))
