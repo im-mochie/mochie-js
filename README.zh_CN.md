@@ -1,21 +1,16 @@
-<div align="center">
+# mochie-js
 
-<img src="docs/assets/moejs-logo.svg" width="160" alt="moejs">
+[English](README.md) · **简体中文** · [维护计划与验收条件](docs/mochie-js.md)
 
-# moejs
+Mochie 用来试验 Go 内嵌 JavaScript 插件的本地开发分支。基于 [MoeForge/moejs v0.2.0-alpha.6](https://github.com/MoeForge/moejs/tree/ec0de6bdb1fb450955bfd2c50950acfff9995cf7)，独立维护，尚未发行。Mochie 已修改本页的标识、测试说明与本地接入步骤。引擎源码与该提交一致。
 
-纯 Go 实现的 JavaScript 运行时，用来在 Go 程序里运行 JS 插件。
+**先验证数据保真。** [本地接入示例](docs/mochie-js.md#local) 只让插件返回模型名，Go 保留原始 ID、正文和未设置的字段。当前版本仍有只读导出、字节流与 Request 正文转移问题。
 
-<p align="center">
-  <strong>简体中文</strong> |
-  <a href="./README.md">English</a>
-</p>
+上游指定的 Test262 范围中，本地测试通过 80,971 项，跳过 14,268 项。[范围和计数方式](bench/test262/README.md) · [许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES)
 
-</div>
+## 上游参考资料
 
-moejs 支持 ES 模块、类、async/await、Proxy、BigInt 等现代 JavaScript 特性，在 test262 一致性测试集上运行的 79,385 个测试全部通过。
-
-默认构建使用纯 Go 解释器。需要时可单独开启实验性 JIT；下面分别列出两种配置的性能。
+以下技术说明、性能图表和发布信息来自上述 MoeJS 版本。图表记录上游测试环境的结果。
 
 ## 性能
 
@@ -147,7 +142,10 @@ baseline JIT + tier D **3,367（2.33×）**。Splay 得分随 GC 阶段变化。
 ## 快速上手
 
 ```sh
-go get github.com/MoeForge/moejs
+# 在独立的 Go 调用方中，将路径改成本地目录
+go mod edit -require=github.com/MoeForge/moejs@v0.2.0-alpha.6
+go mod edit -replace=github.com/MoeForge/moejs=/absolute/path/to/mochie-js
+go list -m -f '{{.Dir}}' github.com/MoeForge/moejs
 ```
 
 需要 Go 1.25 或更高版本。moejs 唯一的依赖是 [moego](https://github.com/MoeForge/moego)，用于 Base64，以及 `Unmarshal`、`ToGoInto`、`FromGo` 中经过 `encoding/json` 的转换：在 amd64 和 arm64 上用 SIMD，在其他架构上或加 `-tags purego` 时是纯 Go。测试用到 testify。v0.1.0-alpha.10 及更早版本的模块路径是 `github.com/Calcium-Ion/moejs`，

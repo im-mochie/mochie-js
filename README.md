@@ -1,23 +1,16 @@
-<div align="center">
+# mochie-js
 
-<img src="docs/assets/moejs-logo.svg" width="160" alt="moejs">
+**English** · [简体中文](README.zh_CN.md) · [Pilot plan and acceptance criteria (Chinese)](docs/mochie-js.md)
 
-# moejs
+A local development fork for running JavaScript plugins inside Go applications at Mochie. Based on [MoeForge/moejs v0.2.0-alpha.6](https://github.com/MoeForge/moejs/tree/ec0de6bdb1fb450955bfd2c50950acfff9995cf7). This independent pilot has no published release. Mochie modified this page for attribution, naming, test counts and local setup. The engine source still matches that revision.
 
-A JavaScript runtime in pure Go, for running JavaScript plugins inside Go programs.
+**Start with data preservation.** The [local example](docs/mochie-js.md#local) lets a plugin select the model while Go retains IDs, payloads and unset fields. Known pilot issues include read-only export, byte streams and request body transfer.
 
-<p align="center">
-  <a href="./README.zh_CN.md">简体中文</a> |
-  <strong>English</strong>
-</p>
+Local replay of the upstream Test262 selection passed 80,971 cases and skipped 14,268. [Scope and counting](bench/test262/README.md) · [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES)
 
-</div>
+## Upstream reference
 
-moejs supports modern JavaScript, including ES modules, classes,
-async/await, Proxy and BigInt, and passes all 79,385 test262 tests it runs.
-
-The default build uses the pure-Go interpreter. An experimental JIT can
-be enabled separately; the measurements below show both configurations.
+The technical guide, benchmark charts and release details below describe MoeJS at the linked revision. Performance numbers come from upstream measurements.
 
 ## Performance
 
@@ -198,7 +191,10 @@ counters.
 ## Quick start
 
 ```sh
-go get github.com/MoeForge/moejs
+# From a separate Go module, substitute the path to your local checkout
+go mod edit -require=github.com/MoeForge/moejs@v0.2.0-alpha.6
+go mod edit -replace=github.com/MoeForge/moejs=/absolute/path/to/mochie-js
+go list -m -f '{{.Dir}}' github.com/MoeForge/moejs
 ```
 
 moejs needs Go 1.25 or later. Its one dependency is
