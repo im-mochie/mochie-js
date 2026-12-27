@@ -21,3 +21,4 @@ coverage.*
 /docs/NOTES.md
 /bench/RESULTS.md
 /bench/scripts/run_rerun.sh
+.legion/
