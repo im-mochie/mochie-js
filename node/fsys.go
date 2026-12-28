@@ -637,9 +637,23 @@ func readToEnd(file io.Reader, limit int64, reserve func(int64) error) ([]byte, 
 	}
 	for {
 		if len(buf) == cap(buf) {
+			if int64(len(buf)) == bound {
+				var over [1]byte
+				n, err := file.Read(over[:])
+				if n > 0 {
+					return nil, &tooLargeError{size: bound + int64(n), limit: limit}
+				}
+				if err == io.EOF {
+					return buf, nil
+				}
+				if err != nil {
+					return nil, &sysError{code: errnoCode(err), syscall: "read"}
+				}
+				continue
+			}
 			nextCap := int64(cap(buf)) * 2
-			if limit > 0 && nextCap > limit+1 {
-				nextCap = limit + 1
+			if nextCap > bound {
+				nextCap = bound
 			}
 			if nextCap > reserved && reserve != nil {
 				if err := reserve(nextCap - reserved); err != nil {
@@ -647,13 +661,12 @@ func readToEnd(file io.Reader, limit int64, reserve func(int64) error) ([]byte, 
 				}
 				reserved = nextCap
 			}
-			buf = slices.Grow(buf, cap(buf))
+			grown := make([]byte, len(buf), nextCap)
+			copy(grown, buf)
+			buf = grown
 		}
 		n, err := file.Read(buf[len(buf):cap(buf)])
 		buf = buf[:len(buf)+n]
-		if int64(len(buf)) > bound {
-			return nil, &tooLargeError{size: int64(len(buf)), limit: limit}
-		}
 		if err == io.EOF {
 			return buf, nil
 		}
