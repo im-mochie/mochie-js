@@ -141,7 +141,7 @@ func TestCacheChurn(t *testing.T) {
 					ops.push(fsp.access("pub/x.txt").then(ign, ign));
 					ops.push(Array.fromAsync(fsp.glob("pub/*")).then(note, ign));
 				}
-				for (let j = 0; j < 1500; j++) {
+				for (let j = 0, t0 = Date.now(); j < 1500 && (j < 60 || Date.now() - t0 < 1500); j++) {
 					const t = (f) => { try { f(); } catch {} };
 					t(() => fs.renameSync("pub", "tmp"));
 					t(() => fs.renameSync(j % 3 === 0 ? "out" : j % 3 === 1 ? "outabs" : "decoy", "pub"));

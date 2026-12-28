@@ -591,20 +591,16 @@ func readAll(file *os.File, limit int64, reserve func(int64) error) ([]byte, err
 	if limit > 0 && size > limit {
 		return nil, &tooLargeError{size: size, limit: limit}
 	}
-	if reserve != nil {
-		n := size
-		if !info.Mode().IsRegular() {
-			n = 0
-		}
-		if err := reserve(n); err != nil {
+	if reserve != nil && info.Mode().IsRegular() && size > 0 {
+		if err := reserve(size); err != nil {
 			return nil, err
 		}
 	}
 	if !info.Mode().IsRegular() {
-		return readSpecial(file, limit)
+		return readSpecial(file, limit, reserve)
 	}
 	if size == 0 {
-		return readToEnd(file, limit)
+		return readToEnd(file, limit, reserve)
 	}
 	buf := make([]byte, size)
 	n, err := io.ReadFull(file, buf)
@@ -615,15 +611,42 @@ func readAll(file *os.File, limit int64, reserve func(int64) error) ([]byte, err
 }
 
 // readToEnd reads a file that reports no size, such as those of /proc,
-// to its end.
-func readToEnd(file io.Reader, limit int64) ([]byte, error) {
+// to its end, reserving budget incrementally as the buffer grows.
+func readToEnd(file io.Reader, limit int64, reserve func(int64) error) ([]byte, error) {
 	bound := int64(maxFileSize)
 	if limit > 0 {
 		bound = limit
 	}
-	buf := make([]byte, 0, 8192)
+	initCap := 8192
+	if limit > 0 && int64(initCap) > limit {
+		initCap = int(limit)
+	}
+	if initCap < 1 {
+		initCap = 1
+	}
+	buf := make([]byte, 0, initCap)
+	var reserved int64
+	if reserve != nil {
+		delta := int64(cap(buf)) - reserved
+		if delta > 0 {
+			if err := reserve(delta); err != nil {
+				return nil, err
+			}
+			reserved += delta
+		}
+	}
 	for {
 		if len(buf) == cap(buf) {
+			nextCap := int64(cap(buf)) * 2
+			if limit > 0 && nextCap > limit+1 {
+				nextCap = limit + 1
+			}
+			if nextCap > reserved && reserve != nil {
+				if err := reserve(nextCap - reserved); err != nil {
+					return nil, err
+				}
+				reserved = nextCap
+			}
 			buf = slices.Grow(buf, cap(buf))
 		}
 		n, err := file.Read(buf[len(buf):cap(buf)])
@@ -643,12 +666,12 @@ func readToEnd(file io.Reader, limit int64) ([]byte, error) {
 // readSpecial reads a file that is neither regular nor a directory, a
 // FIFO or a device, with non-blocking reads: one with no data waiting
 // fails with EAGAIN rather than block the loop or a worker.
-func readSpecial(file *os.File, limit int64) ([]byte, error) {
+func readSpecial(file *os.File, limit int64, reserve func(int64) error) ([]byte, error) {
 	rc, err := file.SyscallConn()
 	if err != nil {
 		return nil, &sysError{code: errnoCode(err), syscall: "read"}
 	}
-	return readToEnd(rawReader{rc}, limit)
+	return readToEnd(rawReader{rc}, limit, reserve)
 }
 
 var eof = io.EOF

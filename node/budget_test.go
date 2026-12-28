@@ -67,3 +67,28 @@ func TestBudgetOvershootPeak(t *testing.T) {
 		})
 	}
 }
+
+// TestBudgetZeroSizeReadNoDeadlock verifies that reading zero-byte /
+// truncated regular files under a MemoryLimit reserves incrementally
+// instead of pre-reserving the full limit and wedging concurrent workers.
+func TestBudgetZeroSizeReadNoDeadlock(t *testing.T) {
+	const limit = 8 << 20
+	h := newHarnessRT(t, moejs.Options{MemoryLimit: limit}, node.Options{FS: &node.FSOptions{Write: true, Workers: 4}})
+	require.NoError(t, os.WriteFile(filepath.Join(h.dir, "empty.txt"), nil, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(h.dir, "data.txt"), []byte("hello"), 0o644))
+	res, err, fired := runDeadline(t, h, `
+	const ops = [];
+	for (let i = 0; i < 64; i++) {
+		ops.push(fsp.readFile("empty.txt", "utf8"));
+		ops.push(fsp.readFile("data.txt", "utf8"));
+	}
+	for (let j = 0; j < 200; j++) {
+		fs.writeFileSync("empty.txt", "");
+	}
+	const out = await Promise.all(ops);
+	return out.length + " " + out[0] + "|" + out[1]`, 10*time.Second)
+	require.NoError(t, err)
+	require.False(t, fired, "zero-byte read wedged concurrent reads on budget.take")
+	require.Equal(t, "128 |hello", res)
+	require.Zero(t, node.BudgetUsed(h.api))
+}

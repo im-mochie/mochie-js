@@ -558,17 +558,13 @@ func (f *fsys) readFileFast(rel string, flags int, limit int64, reserve func(int
 	if limit > 0 && size > limit {
 		return nil, &tooLargeError{size: size, limit: limit}, true
 	}
-	if reserve != nil {
-		n := size
-		if st.Mode&syscall.S_IFMT != syscall.S_IFREG {
-			n = 0
-		}
-		if err := reserve(n); err != nil {
+	if reserve != nil && st.Mode&syscall.S_IFMT == syscall.S_IFREG && size > 0 {
+		if err := reserve(size); err != nil {
 			return nil, err, true
 		}
 	}
 	if st.Mode&syscall.S_IFMT != syscall.S_IFREG || size == 0 {
-		data, err := readToEnd(fdReader(fd), limit)
+		data, err := readToEnd(fdReader(fd), limit, reserve)
 		return data, err, true
 	}
 	buf := make([]byte, size)

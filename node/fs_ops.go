@@ -187,9 +187,6 @@ func (e *env) readFileOp(c call, args []engine.Value) (engine.Value, error) {
 	var reserve func(int64) error
 	if !hold.sync && e.budget != nil {
 		reserve = func(n int64) error {
-			if n == 0 {
-				n = limit // a file that reports no size reads up to the limit
-			}
 			return hold.grow(int(min(n, limit)))
 		}
 	}
